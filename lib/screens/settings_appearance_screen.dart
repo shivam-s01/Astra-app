@@ -40,7 +40,7 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
   bool _dynamicPlayerColor = true;
   String _playerButtonColors = 'Primary';
   String _playerSliderStyle = 'Waveform';
-  String _fullPlayerStyle = 'Edge to Edge';
+  String _fullPlayerStyle = 'Spotify';
   bool _showBlurredBg = false;
   bool _liquidGlass = false;
   double _navBarBlurSigma = 18.0;
@@ -87,7 +87,7 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
       _dynamicPlayerColor = p.getBool('dynamic_player_color') ?? true;
       _playerButtonColors = p.getString('player_button_colors') ?? 'Primary';
       _playerSliderStyle = p.getString('player_slider_style') ?? 'Waveform';
-      _fullPlayerStyle = p.getString('full_player_style') ?? 'Edge to Edge';
+      _fullPlayerStyle = p.getString('full_player_style') ?? 'Spotify';
       _showBlurredBg = p.getBool('show_blurred_bg') ?? false;
       _liquidGlass = p.getBool('liquid_glass_enabled') ?? false;
       _navBarBlurSigma = p.getDouble('nav_bar_blur_sigma') ?? 18.0;

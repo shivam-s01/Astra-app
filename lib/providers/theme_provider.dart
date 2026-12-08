@@ -27,7 +27,7 @@ class ThemeProvider extends ChangeNotifier with WidgetsBindingObserver {
   AurumColorPreset _colorPreset = AurumColorPreset.midnight;
   String         _playerButtonColorMode = 'Primary';
   String         _playerSliderStyle = 'Waveform';
-  String         _fullPlayerStyle = 'Edge to Edge';
+  String         _fullPlayerStyle = 'Spotify';
 
   AurumThemeMode get mode      => _mode;
   String         get fontStyle => _fontStyle;
