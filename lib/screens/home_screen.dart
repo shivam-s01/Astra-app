@@ -483,11 +483,9 @@ class _HomeScreenState extends State<HomeScreen> {
                   const SliverToBoxAdapter(
                     child: _ForgottenFavouritesSection(),
                   ),
-                  SliverToBoxAdapter(
-                    child: _HomeShelvesAndSimilarSection(
-                      refreshKey: _playlistRefreshKey,
-                      stage: _refreshStage,
-                    ),
+                  _HomeShelvesAndSimilarSection(
+                    refreshKey: _playlistRefreshKey,
+                    stage: _refreshStage,
                   ),
                 ],
                 const SliverToBoxAdapter(child: SizedBox(height: 110)),
@@ -3508,18 +3506,20 @@ class _HomeShelvesAndSimilarSectionState
     final shelves = _shelves;
 
     if (shelves == null && !_shelvesFailed) {
-      return Padding(
-        padding: const EdgeInsets.only(top: 28, left: 12, right: 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _ShelfTitleSkeleton(),
-            const SizedBox(height: 12),
-            FadedHorizontalList(
-              height: 172,
-              child: const _YtPlaylistsForYouSkeleton(),
-            ),
-          ],
+      return SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.only(top: 28, left: 12, right: 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _ShelfTitleSkeleton(),
+              const SizedBox(height: 12),
+              FadedHorizontalList(
+                height: 172,
+                child: const _YtPlaylistsForYouSkeleton(),
+              ),
+            ],
+          ),
         ),
       );
     }
@@ -3527,7 +3527,7 @@ class _HomeShelvesAndSimilarSectionState
     if (shelves == null || shelves.isEmpty) {
       if ((_similarRows ?? const []).isEmpty &&
           (_similarSongRows ?? const []).isEmpty) {
-        return const SizedBox.shrink();
+        return const SliverToBoxAdapter(child: SizedBox.shrink());
       }
     }
 
@@ -3557,9 +3557,16 @@ class _HomeShelvesAndSimilarSectionState
         ),
     ];
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: children,
+    // Lazy: a shelf is built only when it is about to scroll into view.
+    // PageStorageKey keeps each row's sideways position after it is recycled.
+    return SliverList(
+      delegate: SliverChildBuilderDelegate(
+        (context, i) => KeyedSubtree(
+          key: PageStorageKey(children[i].key.toString()),
+          child: children[i],
+        ),
+        childCount: children.length,
+      ),
     );
   }
 }
