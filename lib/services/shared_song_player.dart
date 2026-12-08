@@ -96,6 +96,14 @@ class SharedSongPlayer {
       );
     }
     if (song == null || token != _token) return;
-    await player.playSong(song, queue: [song], index: 0);
+    for (var attempt = 0; attempt < 3; attempt++) {
+      player.clearPlaybackError();
+      await player.playSong(song, queue: [song], index: 0);
+      if (token != _token) return;
+      if (player.playbackError == null) return;
+      if (player.currentSong?.id != song.id) return;
+      await Future<void>.delayed(const Duration(milliseconds: 1500));
+      if (token != _token) return;
+    }
   }
 }

@@ -910,6 +910,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> restoreQueueSilently(List<Song> queue, int index) async {
+    if (_currentSong != null) return;
     _queue = List<Song>.from(queue);
     _currentIndex = index.clamp(0, queue.isEmpty ? 0 : queue.length - 1);
     _currentSong = queue.isNotEmpty ? queue[_currentIndex] : null;
