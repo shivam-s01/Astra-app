@@ -5,6 +5,7 @@
 // file, via any medium, is strictly prohibited. See LICENSE.
 // ─────────────────────────────────────────────────────────────────
 
+import 'services/shared_song_player.dart';
 import 'services/analytics_service.dart';
 import 'dart:async';
 import 'dart:ui';
@@ -252,7 +253,7 @@ void _handleJamLink(Uri uri) {
     if (songSrc != null && songId != null) {
       final d = uri.queryParameters['d'];
       final meta = d == null ? null : ShareCardService.decodeMeta(d);
-      _playSharedSong(songSrc, songId, meta?.title ?? '', meta?.artist ?? '');
+      SharedSongPlayer.play(navigatorKey, songSrc, songId, meta?.title ?? '', meta?.artist ?? '', meta?.art ?? '');
       return;
     }
     String? raw;
@@ -274,30 +275,9 @@ void _handleJamLink(Uri uri) {
 Future<void> _playSharedCode(String code) async {
   final meta = await ShareCardService.resolveCode(code);
   if (meta == null) return;
-  await _playSharedSong(meta.src, meta.id, meta.title, meta.artist);
+  await SharedSongPlayer.play(navigatorKey, meta.src, meta.id, meta.title, meta.artist, meta.art);
 }
 
-Future<void> _playSharedSong(String src, String id, String title, String artist) async {
-  try {
-    final ctx = navigatorKey.currentContext;
-    if (ctx == null) return;
-    final player = Provider.of<PlayerProvider>(ctx, listen: false);
-    final q = ('$title $artist').trim();
-    if (q.isEmpty) return;
-    final results = src == 'yt'
-        ? await ApiService.searchYtRaw(q, limit: 10)
-        : await ApiService.searchSaavnRaw(q, limit: 10);
-    if (results.isEmpty) return;
-    final song = results.firstWhere(
-      (s) => s.id == id,
-      orElse: () => results.firstWhere(
-        (s) => s.title.toLowerCase() == title.toLowerCase(),
-        orElse: () => results.first,
-      ),
-    );
-    await player.playSong(song, queue: [song], index: 0);
-  } catch (_) {}
-}
 
 class AurumApp extends StatelessWidget {
   final NativeAudioEngine engine;
