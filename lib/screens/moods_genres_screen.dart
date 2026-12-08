@@ -206,6 +206,17 @@ class _MoodGenreTileCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final art = artworkUrl;
+    // Dark text on light tiles (yellow, mint, grey), white on deep ones.
+    final onColor = color.computeLuminance() > 0.35
+        ? const Color(0xFF121212)
+        : Colors.white;
+    final artFallback = Container(
+      width: 46,
+      height: 46,
+      color: onColor.withValues(alpha: 0.16),
+      child: Icon(Icons.music_note_rounded,
+          color: onColor.withValues(alpha: 0.7), size: 24),
+    );
     return Material(
       color: color,
       borderRadius: BorderRadius.circular(10),
@@ -223,35 +234,34 @@ class _MoodGenreTileCard extends StatelessWidget {
                     title,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Colors.white,
+                    style: TextStyle(
+                      color: onColor,
                       fontSize: 16,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
                 ),
               ),
-              if (art != null && art.isNotEmpty) ...[
-                const SizedBox(width: 10),
-                Transform.rotate(
-                  angle: 0.25,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(6),
-                    child: CachedNetworkImage(
-                      cacheManager: AurumImageCache(),
-                      imageUrl: art,
-                      width: 46,
-                      height: 46,
-                      fit: BoxFit.cover,
-                      memCacheWidth: 92,
-                      memCacheHeight: 92,
-                      fadeInDuration: const Duration(milliseconds: 150),
-                      placeholder: (_, __) => const SizedBox.shrink(),
-                      errorWidget: (_, __, ___) => const SizedBox.shrink(),
-                    ),
-                  ),
+              const SizedBox(width: 10),
+              Transform.rotate(
+                angle: 0.25,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: art == null || art.isEmpty
+                      ? artFallback
+                      : CachedNetworkImage(
+                          cacheManager: AurumImageCache(),
+                          imageUrl: art,
+                          width: 46,
+                          height: 46,
+                          fit: BoxFit.cover,
+                          memCacheWidth: 138,
+                          fadeInDuration: const Duration(milliseconds: 150),
+                          placeholder: (_, __) => artFallback,
+                          errorWidget: (_, __, ___) => artFallback,
+                        ),
                 ),
-              ],
+              ),
             ],
           ),
         ),

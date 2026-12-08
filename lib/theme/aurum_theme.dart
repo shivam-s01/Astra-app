@@ -292,8 +292,8 @@ class AurumTheme {
   static const Color darkBgElevated  = Color(0xFF201E2E);
   static const Color darkBgSurface   = Color(0xFF272433);
   static const Color darkTextPrimary = Color(0xFFF0EBD8);
-  static const Color darkTextSecondary = Color(0xFF8A8A9A);
-  static const Color darkTextMuted   = Color(0xFF4A4A5E);
+  static const Color darkTextSecondary = Color(0xFFB6B6C4);
+  static const Color darkTextMuted   = Color(0xFF9595A8);
   static const Color darkDivider     = Color(0xFF2E2B3C);
 
   static const Color amoledBg          = Color(0xFF000000);
@@ -307,8 +307,8 @@ class AurumTheme {
   static const Color lightBgElevated   = Color(0xFFF2F0E8);
   static const Color lightBgCard       = Color(0xFFF9F7F1);
   static const Color lightTextPrimary  = Color(0xFF1A1610);
-  static const Color lightTextSecondary = Color(0xFF6B6456);
-  static const Color lightTextMuted    = Color(0xFFAA9F8E);
+  static const Color lightTextSecondary = Color(0xFF575043);
+  static const Color lightTextMuted    = Color(0xFF746A5A);
   static const Color lightDivider      = Color(0xFFE0D8C8);
 
   static const Color bg           = darkBg;

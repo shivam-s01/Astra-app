@@ -203,14 +203,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
               child: FittedBox(
                 fit: BoxFit.scaleDown,
                 alignment: AlignmentDirectional.centerStart,
-                child: Text(
-                  l10n.libraryYourLibrary,
-                  maxLines: 1,
-                  style: TextStyle(
-                    color: AurumTheme.textPrimaryOf(context),
-                    fontSize: 22,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.4,
+                child: ShaderMask(
+                  shaderCallback: (b) =>
+                      AurumTheme.accentGradientOf(context).createShader(b),
+                  child: Text(
+                    l10n.libraryYourLibrary,
+                    maxLines: 1,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 26,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.2,
+                    ),
                   ),
                 ),
               ),

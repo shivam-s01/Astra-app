@@ -24,6 +24,7 @@ import '../providers/player_provider.dart';
 import '../providers/recently_played_provider.dart';
 import '../theme/aurum_theme.dart';
 import '../widgets/song_tile.dart';
+import '../widgets/aurum_song_options_sheet.dart' show showAurumSongOptions;
 import '../widgets/aurum_artwork.dart';
 import '../widgets/faded_horizontal_list.dart';
 import '../widgets/aurum_loader.dart';
@@ -636,7 +637,7 @@ class _SearchScreenState extends State<SearchScreen>
         itemCount: chips.length,
         separatorBuilder: (_, __) => const SizedBox(width: 8),
         itemBuilder: (context, i) {
-          final (filter, label, icon) = chips[i];
+          final (filter, label, _) = chips[i];
           final selected = _activeFilter == filter;
           return _PressScale(
             onTap: () {
@@ -660,34 +661,16 @@ class _SearchScreenState extends State<SearchScreen>
                 border: selected
                     ? null
                     : Border.all(color: AurumTheme.dividerOf(context), width: 0.6),
-                boxShadow: selected
-                    ? [
-                        BoxShadow(
-                          color: AurumTheme.accentOf(context).withOpacity(0.35),
-                          blurRadius: 10,
-                          offset: const Offset(0, 2),
-                        ),
-                      ]
-                    : null,
               ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    icon,
-                    size: 15,
-                    color: selected ? Colors.black : AurumTheme.textSecondaryOf(context),
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    label,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                      color: selected ? Colors.black : AurumTheme.textSecondaryOf(context),
-                    ),
-                  ),
-                ],
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: selected
+                      ? Colors.black
+                      : AurumTheme.textPrimaryOf(context),
+                ),
               ),
             ),
           );
@@ -940,7 +923,7 @@ class _SearchScreenState extends State<SearchScreen>
 
   Widget _buildBody(BuildContext context) {
     if (_loading && !_hasVisibleContent) {
-      return const Center(key: ValueKey('loading'), child: AurumMorphLoader(size: 56, contained: true));
+      return const _SearchSkeleton(key: ValueKey('loading'));
     }
     if (_activeFilter == SearchResultFilter.albums) {
       return _buildAlbumsFilterView(context);
@@ -1236,7 +1219,7 @@ class _SearchScreenState extends State<SearchScreen>
   Widget _buildLiveLoadingState(BuildContext context) {
     return Column(children: [
       _buildLiveProgressBar(context),
-      const Expanded(child: Center(child: AurumMorphLoader(size: 56, contained: true))),
+      const Expanded(child: _SearchSkeleton()),
     ]);
   }
 
@@ -1275,7 +1258,7 @@ class _SearchScreenState extends State<SearchScreen>
           ),
           const SizedBox(width: 8),
           Text(
-            'Top results',
+            'Top result',
             style: TextStyle(
               color: AurumTheme.textPrimaryOf(context),
               fontSize: 15,
@@ -1353,7 +1336,24 @@ class _SearchScreenState extends State<SearchScreen>
             padding: EdgeInsets.only(bottom: _searchBottomClearance(context)),
             itemBuilder: (_, rawIndex) {
               if (showTopResultsHeader && rawIndex == 0) {
-                return _topResultsHeader(context);
+                if (_results.isEmpty) return _topResultsHeader(context);
+                final top = _results.first;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _topResultsHeader(context),
+                    _TopResultCard(
+                      key: ValueKey('top_${top.id}'),
+                      song: top,
+                      queue: _resultQueues.isNotEmpty
+                          ? _resultQueues.first
+                          : [top],
+                      onSelected: () =>
+                          _recordSelection(_controller.text, top),
+                    ),
+                  ],
+                );
               }
               final afterTopIndex = rawIndex - (showTopResultsHeader ? 1 : 0);
               if (showArtistAlbumHeader && afterTopIndex == 0) {
@@ -1369,6 +1369,12 @@ class _SearchScreenState extends State<SearchScreen>
               final i = afterTopIndex - (showArtistAlbumHeader ? 1 : 0);
             if (i >= _results.length + (showRelatedHeader ? 1 : 0) + _relatedResults.length) {
               return const SizedBox.shrink();
+            }
+            // The first song already sits in the top card.
+            if (showTopResultsHeader && i == 0 && _results.isNotEmpty) {
+              return _results.length > 1
+                  ? _sectionLabel(context, l10n.librarySongs)
+                  : const SizedBox.shrink();
             }
             if (i < _results.length) {
               return SizedBox(
@@ -1984,6 +1990,159 @@ class _SuggestionArtistChip extends StatelessWidget {
   }
 }
 
+class _TopResultCard extends StatelessWidget {
+  final Song song;
+  final List<Song> queue;
+  final VoidCallback onSelected;
+  const _TopResultCard({
+    super.key,
+    required this.song,
+    required this.queue,
+    required this.onSelected,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isCurrent = context
+        .select<PlayerProvider, bool>((p) => p.currentSong?.id == song.id);
+    final isPlaying = context.select<PlayerProvider, bool>(
+        (p) => p.currentSong?.id == song.id && p.isPlaying);
+    final accent = AurumTheme.accentOf(context);
+    final onAccent =
+        ThemeData.estimateBrightnessForColor(accent) == Brightness.dark
+            ? Colors.white
+            : Colors.black;
+
+    void play() {
+      AurumHaptics.light();
+      final player = context.read<PlayerProvider>();
+      if (isCurrent) {
+        player.togglePlay();
+        return;
+      }
+      onSelected();
+      player
+          .playSong(song, queue: queue, index: 0)
+          .catchError((e) => debugPrint('[Search] playSong error: $e'));
+    }
+
+    // Flat tint, no blur or shadow, so it stays smooth on low-end phones.
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Material(
+        color: Color.alphaBlend(
+            accent.withValues(alpha: 0.14), AurumTheme.bgCardOf(context)),
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: play,
+          onLongPress: () {
+            AurumHaptics.medium();
+            showAurumSongOptions(context, song);
+          },
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Row(
+              children: [
+                AurumArtwork(
+                    url: song.artworkUrl, size: 96, borderRadius: 10),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        song.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: isCurrent
+                              ? accent
+                              : AurumTheme.textPrimaryOf(context),
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          height: 1.2,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        song.artist,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: AurumTheme.textSecondaryOf(context),
+                          fontSize: 13,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 10),
+                IconButton.filled(
+                  onPressed: play,
+                  tooltip: isPlaying ? 'Pause' : 'Play',
+                  style: IconButton.styleFrom(
+                    backgroundColor: accent,
+                    foregroundColor: onAccent,
+                    fixedSize: const Size(48, 48),
+                  ),
+                  icon: Icon(
+                    isPlaying
+                        ? Icons.pause_rounded
+                        : Icons.play_arrow_rounded,
+                    size: 28,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SearchSkeleton extends StatelessWidget {
+  const _SearchSkeleton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final color = AurumTheme.bgSurfaceOf(context);
+    Widget box(double width, double height, double radius) => Container(
+          width: width,
+          height: height,
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(radius),
+          ),
+        );
+    return ListView.builder(
+      physics: const NeverScrollableScrollPhysics(),
+      padding: const EdgeInsets.only(top: 8),
+      itemExtent: 78,
+      itemCount: 8,
+      itemBuilder: (_, i) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Row(
+          children: [
+            box(58, 58, 10),
+            const SizedBox(width: 14),
+            Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                box(i.isEven ? 170 : 130, 13, 4),
+                const SizedBox(height: 9),
+                box(i.isEven ? 100 : 120, 11, 4),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _ExploreMoodTile extends StatelessWidget {
   final String title;
   final Color color;
@@ -2000,6 +2159,17 @@ class _ExploreMoodTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final art = artworkUrl;
+    // Dark text on light tiles (yellow, mint, grey), white on deep ones.
+    final onColor = color.computeLuminance() > 0.35
+        ? const Color(0xFF121212)
+        : Colors.white;
+    final artFallback = Container(
+      width: 46,
+      height: 46,
+      color: onColor.withValues(alpha: 0.16),
+      child: Icon(Icons.music_note_rounded,
+          color: onColor.withValues(alpha: 0.7), size: 24),
+    );
     return Material(
       color: color,
       borderRadius: BorderRadius.circular(10),
@@ -2017,35 +2187,34 @@ class _ExploreMoodTile extends StatelessWidget {
                     title,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Colors.white,
+                    style: TextStyle(
+                      color: onColor,
                       fontSize: 16,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
                 ),
               ),
-              if (art != null && art.isNotEmpty) ...[
-                const SizedBox(width: 10),
-                Transform.rotate(
-                  angle: 0.25,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(6),
-                    child: CachedNetworkImage(
-                      cacheManager: AurumImageCache(),
-                      imageUrl: art,
-                      width: 46,
-                      height: 46,
-                      fit: BoxFit.cover,
-                      memCacheWidth: 92,
-                      memCacheHeight: 92,
-                      fadeInDuration: const Duration(milliseconds: 150),
-                      placeholder: (_, __) => const SizedBox.shrink(),
-                      errorWidget: (_, __, ___) => const SizedBox.shrink(),
-                    ),
-                  ),
+              const SizedBox(width: 10),
+              Transform.rotate(
+                angle: 0.25,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: art == null || art.isEmpty
+                      ? artFallback
+                      : CachedNetworkImage(
+                          cacheManager: AurumImageCache(),
+                          imageUrl: art,
+                          width: 46,
+                          height: 46,
+                          fit: BoxFit.cover,
+                          memCacheWidth: 138,
+                          fadeInDuration: const Duration(milliseconds: 150),
+                          placeholder: (_, __) => artFallback,
+                          errorWidget: (_, __, ___) => artFallback,
+                        ),
                 ),
-              ],
+              ),
             ],
           ),
         ),

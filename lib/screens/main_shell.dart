@@ -469,7 +469,7 @@ class AurumBottomNavBar extends StatelessWidget {
       builder: (context, glassOn, __) {
         final docked = !glassOn;
         final searchActive = currentIndex == 1 && !docked;
-        return SafeArea(
+        final bar = SafeArea(
           top: false,
           child: Padding(
             padding: docked
@@ -511,6 +511,25 @@ class AurumBottomNavBar extends StatelessWidget {
                     ),
             ),
           ),
+        );
+        if (!docked) return bar;
+        // Fades the page out under the bar so artwork and text never
+        // show through the icons. A plain gradient: cheap on any device.
+        final bg = AurumTheme.bgOf(context);
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              stops: const [0.0, 0.24, 1.0],
+              colors: [
+                bg.withValues(alpha: 0.0),
+                bg.withValues(alpha: 0.92),
+                bg,
+              ],
+            ),
+          ),
+          child: bar,
         );
       },
     );
@@ -561,27 +580,7 @@ class _FullNavRow extends StatelessWidget {
           if (docked) {
             return SizedBox(
               height: AurumBottomNavBar._barHeight,
-              child: Stack(
-                children: [
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [
-                              Colors.black.withValues(alpha: 0.0),
-                              Colors.black.withValues(alpha: isDark ? 0.28 : 0.10),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  navBarContent!,
-                ],
-              ),
+              child: navBarContent!,
             );
           }
           return SizedBox(
