@@ -7,6 +7,7 @@
 
 import '../services/analytics_service.dart';
 import 'package:flutter/material.dart';
+import 'package:shimmer/shimmer.dart';
 import 'package:flutter/services.dart';
 import 'dart:async';
 import '../widgets/aurum_pressable.dart';
@@ -2107,36 +2108,46 @@ class _SearchSkeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = AurumTheme.bgSurfaceOf(context);
+    final base = AurumTheme.bgSurfaceOf(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final highlight =
+        Color.lerp(base, Colors.white, isDark ? 0.14 : 0.65) ?? base;
     Widget box(double width, double height, double radius) => Container(
           width: width,
           height: height,
           decoration: BoxDecoration(
-            color: color,
+            color: base,
             borderRadius: BorderRadius.circular(radius),
           ),
         );
-    return ListView.builder(
-      physics: const NeverScrollableScrollPhysics(),
-      padding: const EdgeInsets.only(top: 8),
-      itemExtent: 78,
-      itemCount: 8,
-      itemBuilder: (_, i) => Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: Row(
-          children: [
-            box(58, 58, 10),
-            const SizedBox(width: 14),
-            Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                box(i.isEven ? 170 : 130, 13, 4),
-                const SizedBox(height: 9),
-                box(i.isEven ? 100 : 120, 11, 4),
-              ],
-            ),
-          ],
+    // Instagram-style shimmer: a soft highlight band sweeping across the
+    // placeholder blocks.
+    return Shimmer.fromColors(
+      baseColor: base,
+      highlightColor: highlight,
+      period: const Duration(milliseconds: 1400),
+      child: ListView.builder(
+        physics: const NeverScrollableScrollPhysics(),
+        padding: const EdgeInsets.only(top: 8),
+        itemExtent: 78,
+        itemCount: 8,
+        itemBuilder: (_, i) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Row(
+            children: [
+              box(58, 58, 10),
+              const SizedBox(width: 14),
+              Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  box(i.isEven ? 170 : 130, 13, 4),
+                  const SizedBox(height: 9),
+                  box(i.isEven ? 100 : 120, 11, 4),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
