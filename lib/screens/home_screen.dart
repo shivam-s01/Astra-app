@@ -480,14 +480,9 @@ class _HomeScreenState extends State<HomeScreen> {
                       refreshKey: _quickPicksRefreshKey,
                     ),
                   ),
-                  const SliverToBoxAdapter(
-                    child: _ForgottenFavouritesSection(),
-                  ),
-                  SliverToBoxAdapter(
-                    child: _HomeShelvesAndSimilarSection(
-                      refreshKey: _playlistRefreshKey,
-                      stage: _refreshStage,
-                    ),
+                  _HomeShelvesAndSimilarSection(
+                    refreshKey: _playlistRefreshKey,
+                    stage: _refreshStage,
                   ),
                 ],
                 const SliverToBoxAdapter(child: SizedBox(height: 110)),
@@ -1748,156 +1743,6 @@ class _ErrorBoundary extends StatelessWidget {
       ErrorWidget.builder = aurumDebugErrorWidgetBuilder;
     });
     return child;
-  }
-}
-
-class _ForgottenFavouritesSection extends StatelessWidget {
-  const _ForgottenFavouritesSection();
-
-  @override
-  Widget build(BuildContext context) {
-    final history = context.watch<RecentlyPlayedProvider>().history;
-    if (history.isEmpty) return const SizedBox.shrink();
-
-    final candidateIds = RecommendationEngine.rediscoverCandidateIds(count: 10);
-    if (candidateIds.isEmpty) return const SizedBox.shrink();
-
-    final byId = {for (final s in history) s.id: s};
-    final songs = candidateIds
-        .map((id) => byId[id])
-        .whereType<Song>()
-        .toList();
-    if (songs.isEmpty) return const SizedBox.shrink();
-
-    final player = context.read<PlayerProvider>();
-    return Padding(
-      padding: const EdgeInsets.only(top: 32, left: 12, right: 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Container(
-                width: 4,
-                height: 18,
-                margin: const EdgeInsets.only(right: 8),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(3),
-                  gradient: AurumTheme.accentGradientOf(context),
-                ),
-              ),
-              Expanded(
-                child: Text(
-                  AppLocalizations.of(context)!.homeForgottenFavourites,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: AurumTheme.textPrimaryOf(context),
-                    fontSize: 19,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.3,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          _ForgottenFavouriteCard(
-            song: songs.first,
-            onTap: () {
-              AurumHaptics.selection();
-              player.playSong(songs.first, queue: songs, index: 0);
-            },
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ForgottenFavouriteCard extends StatelessWidget {
-  final Song song;
-  final VoidCallback onTap;
-  const _ForgottenFavouriteCard({required this.song, required this.onTap});
-
-  static String _formatViewCount(int count) {
-    if (count >= 1000000000) {
-      return '${(count / 1000000000).toStringAsFixed(1)}B';
-    }
-    if (count >= 1000000) {
-      return '${(count / 1000000).toStringAsFixed(1)}M';
-    }
-    if (count >= 1000) {
-      return '${(count / 1000).toStringAsFixed(1)}K';
-    }
-    return count.toString();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AurumPressable(
-      scaleAmount: 0.97,
-      onTap: onTap,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: AspectRatio(
-                aspectRatio: 16 / 9,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    AurumArtwork(
-                        url: song.artworkUrl, size: 560, borderRadius: 0),
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            Colors.transparent,
-                            Colors.black.withOpacity(0.75),
-                          ],
-                          stops: const [0.5, 1.0],
-                        ),
-                      ),
-                    ),
-                    Positioned(
-                      left: 10,
-                      right: 10,
-                      bottom: 10,
-                      child: Text(
-                        song.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              song.viewCount != null
-                  ? '${song.artist} • ${_formatViewCount(song.viewCount!)} views'
-                  : song.artist,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: AurumTheme.textSecondaryOf(context),
-                fontSize: 12.5,
-              ),
-            ),
-          ],
-        ),
-      );
   }
 }
 
@@ -3508,18 +3353,20 @@ class _HomeShelvesAndSimilarSectionState
     final shelves = _shelves;
 
     if (shelves == null && !_shelvesFailed) {
-      return Padding(
-        padding: const EdgeInsets.only(top: 28, left: 12, right: 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _ShelfTitleSkeleton(),
-            const SizedBox(height: 12),
-            FadedHorizontalList(
-              height: 172,
-              child: const _YtPlaylistsForYouSkeleton(),
-            ),
-          ],
+      return SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.only(top: 28, left: 12, right: 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _ShelfTitleSkeleton(),
+              const SizedBox(height: 12),
+              FadedHorizontalList(
+                height: 172,
+                child: const _YtPlaylistsForYouSkeleton(),
+              ),
+            ],
+          ),
         ),
       );
     }
@@ -3527,7 +3374,7 @@ class _HomeShelvesAndSimilarSectionState
     if (shelves == null || shelves.isEmpty) {
       if ((_similarRows ?? const []).isEmpty &&
           (_similarSongRows ?? const []).isEmpty) {
-        return const SizedBox.shrink();
+        return const SliverToBoxAdapter(child: SizedBox.shrink());
       }
     }
 
@@ -3557,9 +3404,16 @@ class _HomeShelvesAndSimilarSectionState
         ),
     ];
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: children,
+    // Lazy: a shelf is built only when it is about to scroll into view.
+    // PageStorageKey keeps each row's sideways position after it is recycled.
+    return SliverList(
+      delegate: SliverChildBuilderDelegate(
+        (context, i) => KeyedSubtree(
+          key: PageStorageKey(children[i].key.toString()),
+          child: children[i],
+        ),
+        childCount: children.length,
+      ),
     );
   }
 }

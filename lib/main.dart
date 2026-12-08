@@ -123,6 +123,17 @@ Future<void> main() async {
 
   runApp(AurumApp(engine: _audioEngine = NativeAudioEngine()));
 
+  // Listen for share / Jam / TV links straight away. Doing this after the
+  // slow notification, analytics and push set-up could make a cold start
+  // miss the link that launched the app, so the song never played.
+  try {
+    final appLinks = AppLinks();
+    appLinks.uriLinkStream.listen(_onJamLink, onError: (_) {});
+    unawaited(appLinks.getInitialLink().then((uri) {
+      if (uri != null) _onJamLink(uri);
+    }).catchError((_) {}));
+  } catch (_) {}
+
   unawaited(_prefetchHomeFeed());
 
   unawaited(_restoreAudioEffects());
@@ -187,10 +198,6 @@ Future<void> main() async {
   } catch (_) {}
 
   try {
-    AppLinks().uriLinkStream.listen(_onJamLink, onError: (_) {});
-  } catch (_) {}
-
-  try {
     UpdateService.wireInstallResultHandler();
   } catch (_) {}
   }, (error, stack) {
@@ -212,9 +219,17 @@ void _onJamLink(Uri uri) {
   final cold = _jamFirstLink;
   _jamFirstLink = false;
   if (cold) {
-    Future.delayed(const Duration(milliseconds: 1800), () => _handleJamLink(uri));
+    _waitForNavigator().then((_) => Future.delayed(
+        const Duration(milliseconds: 900), () => _handleJamLink(uri)));
   } else {
     _handleJamLink(uri);
+  }
+}
+
+Future<void> _waitForNavigator() async {
+  for (var i = 0; i < 100; i++) {
+    if (navigatorKey.currentState != null) return;
+    await Future<void>.delayed(const Duration(milliseconds: 100));
   }
 }
 

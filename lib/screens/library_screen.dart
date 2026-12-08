@@ -52,6 +52,9 @@ import '../widgets/premium_gate.dart';
 import '../models/song.dart';
 import '../utils/aurum_transitions.dart';
 import 'settings_screen.dart';
+import 'login_screen.dart';
+import 'profile_screen.dart';
+import '../widgets/user_avatar.dart';
 import 'liked_screen.dart';
 import '../providers/followed_artists_provider.dart';
 import '../providers/followed_albums_provider.dart';
@@ -102,13 +105,21 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   final ValueNotifier<int> _exitArtistsSelect = ValueNotifier<int>(0);
 
+  bool _searching = false;
+  final TextEditingController _searchCtrl = TextEditingController();
+  final ValueNotifier<String> _query = ValueNotifier<String>('');
+
   bool _handleInnerBack() {
     if (_artistsSelecting) {
       _exitArtistsSelect.value++;
       return true;
     }
+    if (_searching) {
+      _closeSearch();
+      return true;
+    }
     if (_tab != _LibTab.library) {
-      setState(() => _tab = _LibTab.library);
+      _selectTab(_LibTab.library);
       return true;
     }
     return false;
@@ -124,8 +135,31 @@ class _LibraryScreenState extends State<LibraryScreen> {
   void dispose() {
     LibraryBackScope._unregister(this);
     _exitArtistsSelect.dispose();
+    _searchCtrl.dispose();
+    _query.dispose();
     super.dispose();
   }
+
+  void _selectTab(_LibTab tab) {
+    setState(() {
+      _tab = tab;
+      _artistsSelecting = false;
+      if (tab != _LibTab.library) _resetSearch();
+    });
+  }
+
+  void _resetSearch() {
+    _searching = false;
+    _searchCtrl.clear();
+    _query.value = '';
+  }
+
+  void _closeSearch() => setState(_resetSearch);
+
+  void _openSearch() => setState(() {
+        _tab = _LibTab.library;
+        _searching = true;
+      });
 
   @override
   Widget build(BuildContext context) {
@@ -136,8 +170,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
         bottom: false,
         child: Column(
           children: [
-            _buildTopBar(context),
-            _buildTabRow(context),
+            _searching ? _buildSearchBar(context) : _buildTopBar(context),
+            _buildChipRow(context),
             Expanded(
               child: AnimatedSwitcher(
                 duration: AurumMotion.durationOrZero(AurumMotion.short2),
@@ -156,84 +190,202 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Widget _buildTopBar(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 12, 12, 4),
-      child: Row(
-        children: [
-          Text(
-            AppLocalizations.of(context)!.navLibrary,
-            style: TextStyle(
-              color: AurumTheme.accentOf(context),
-              fontSize: 30,
-              fontWeight: FontWeight.w800,
-              letterSpacing: -0.6,
+    final l10n = AppLocalizations.of(context)!;
+    return SizedBox(
+      height: 60,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 4, 4),
+        child: Row(
+          children: [
+            const _LibraryAvatar(),
+            const SizedBox(width: 10),
+            Expanded(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: AlignmentDirectional.centerStart,
+                child: ShaderMask(
+                  shaderCallback: (b) =>
+                      AurumTheme.accentGradientOf(context).createShader(b),
+                  child: Text(
+                    l10n.libraryYourLibrary,
+                    maxLines: 1,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 26,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.2,
+                    ),
+                  ),
+                ),
+              ),
             ),
-          ),
-          const Spacer(),
-          _TopIconButton(
-            icon: Icons.settings_outlined,
-            onTap: () => AurumDepthRoute.to(context, const SettingsScreen()),
+            _HeaderButton(
+              icon: Icons.search_rounded,
+              label: MaterialLocalizations.of(context).searchFieldLabel,
+              onTap: _openSearch,
+            ),
+            _HeaderButton(
+              icon: Icons.add_rounded,
+              label: l10n.libraryCreatePlaylist,
+              onTap: () => _showAddSheet(context),
+            ),
+            _HeaderButton(
+              icon: Icons.settings_outlined,
+              label: l10n.commonSettings,
+              onTap: () => AurumDepthRoute.to(context, const SettingsScreen()),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSearchBar(BuildContext context) {
+    return SizedBox(
+      height: 60,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(4, 8, 16, 8),
+        child: Row(
+          children: [
+            _HeaderButton(
+              icon: Icons.arrow_back_rounded,
+              label: MaterialLocalizations.of(context).backButtonTooltip,
+              onTap: _closeSearch,
+            ),
+            Expanded(
+              child: TextField(
+                controller: _searchCtrl,
+                autofocus: true,
+                textInputAction: TextInputAction.search,
+                onChanged: (v) => _query.value = v.trim().toLowerCase(),
+                cursorColor: AurumTheme.accentOf(context),
+                style: TextStyle(
+                  color: AurumTheme.textPrimaryOf(context),
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                ),
+                decoration: InputDecoration(
+                  isDense: true,
+                  filled: true,
+                  fillColor: AurumTheme.bgSurfaceOf(context),
+                  hintText: MaterialLocalizations.of(context).searchFieldLabel,
+                  hintStyle: TextStyle(color: AurumTheme.textMutedOf(context)),
+                  contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 14, vertical: 10),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildChipRow(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final chips = <_LibTab, String>{
+      _LibTab.playlists: l10n.libraryPlaylists,
+      _LibTab.songs: l10n.librarySongs,
+      _LibTab.artists: l10n.libraryArtists,
+      _LibTab.albums: l10n.libraryAlbums,
+    };
+    final filtered = _tab != _LibTab.library;
+
+    return SizedBox(
+      height: 52,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        physics: const BouncingScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+        children: [
+          if (filtered)
+            _LibChip(
+              icon: Icons.close_rounded,
+              label: MaterialLocalizations.of(context).closeButtonTooltip,
+              iconOnly: true,
+              onTap: () => _selectTab(_LibTab.library),
+            ),
+          for (final entry in chips.entries)
+            _LibChip(
+              label: entry.value,
+              selected: _tab == entry.key,
+              onTap: () => _selectTab(
+                  _tab == entry.key ? _LibTab.library : entry.key),
+            ),
+          _LibChip(
+            label: l10n.libraryOffline,
+            onTap: () => AurumDepthRoute.to(context, const DownloadsScreen()),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildTabRow(BuildContext context) {
-    final tabs = <_LibTab, String>{
-      _LibTab.library: AppLocalizations.of(context)!.navLibrary,
-      _LibTab.playlists: AppLocalizations.of(context)!.libraryPlaylists,
-      _LibTab.songs: AppLocalizations.of(context)!.librarySongs,
-      _LibTab.artists: AppLocalizations.of(context)!.libraryArtists,
-      _LibTab.albums: AppLocalizations.of(context)!.libraryAlbums,
-    };
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 0),
-      child: Container(
-        height: 46,
-        decoration: BoxDecoration(
-          color: AurumTheme.bgSurfaceOf(context),
-          borderRadius: BorderRadius.circular(23),
-          border: Border.all(
-            color: AurumTheme.accentOf(context).withOpacity(0.22),
-            width: 1,
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.05),
-              blurRadius: 8,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-        padding: const EdgeInsets.all(4),
-        child: Row(
-          children: [
-            for (final entry in tabs.entries)
-              Expanded(
-                child: _TabChip(
-                  label: entry.value,
-                  selected: _tab == entry.key,
+  void _showAddSheet(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    showAurumModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => Material(
+        color: AurumTheme.bgElevatedOf(context),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ListTile(
+                  leading: Icon(Icons.playlist_add_rounded,
+                      color: AurumTheme.accentOf(context)),
+                  title: Text(l10n.libraryCreatePlaylist),
                   onTap: () {
-                    if (_tab == entry.key) return;
-                    AurumHaptics.selection();
-                    setState(() => _tab = entry.key);
+                    Navigator.pop(sheetContext);
+                    _createPlaylist(context);
                   },
                 ),
-              ),
-          ],
+                ListTile(
+                  leading: Icon(Icons.cloud_download_outlined,
+                      color: AurumTheme.accentOf(context)),
+                  title: Text(l10n.libraryImportPlaylist),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    _showImportPlaylistDialog(context);
+                  },
+                ),
+              ],
+            ),
+          ),
         ),
       ),
+    );
+  }
+
+  void _createPlaylist(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    PremiumGate.guard(
+      context,
+      feature: l10n.libraryCreatePlaylist,
+      description: l10n.libraryLoginToOrganizeDesc,
+      requiresLoginOnly: true,
+      onAllowed: () async {
+        await showDialog(
+          context: context,
+          builder: (_) => _CreatePlaylistDialog(),
+        );
+      },
     );
   }
 
   Widget _buildTabBody(BuildContext context) {
     switch (_tab) {
       case _LibTab.library:
-        return _AurumLibraryOverviewTab(
-          onSeeAllArtists: () => setState(() => _tab = _LibTab.artists),
-        );
+        return _AurumLibraryOverviewTab(query: _query, searching: _searching);
       case _LibTab.playlists:
         return const _AurumPlaylistsTab();
       case _LibTab.songs:
@@ -249,78 +401,116 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 }
 
-class _TopIconButton extends StatelessWidget {
+class _HeaderButton extends StatelessWidget {
   final IconData icon;
+  final String label;
   final VoidCallback onTap;
-  const _TopIconButton({required this.icon, required this.onTap});
+  const _HeaderButton({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Material(
+    return IconButton(
+      tooltip: label,
+      visualDensity: VisualDensity.compact,
+      icon: Icon(icon, color: AurumTheme.textPrimaryOf(context), size: 23),
+      onPressed: () {
+        AurumHaptics.light();
+        onTap();
+      },
+    );
+  }
+}
+
+class _LibraryAvatar extends StatelessWidget {
+  const _LibraryAvatar();
+
+  @override
+  Widget build(BuildContext context) {
+    final url = context.select<AuthProvider, String?>((a) => a.displayAvatar);
+    final fallback = ColoredBox(
       color: AurumTheme.bgSurfaceOf(context),
-      shape: const CircleBorder(),
-      child: InkWell(
-        customBorder: const CircleBorder(),
-        onTap: () {
-          AurumHaptics.light();
-          onTap();
-        },
-        child: Padding(
-          padding: const EdgeInsets.all(9),
-          child: Icon(icon, color: AurumTheme.textSecondaryOf(context), size: 19),
+      child: Icon(Icons.person_rounded,
+          color: AurumTheme.textSecondaryOf(context), size: 20),
+    );
+    return AurumPressable(
+      scaleAmount: 0.9,
+      haptic: false,
+      onTap: () {
+        AurumHaptics.light();
+        final signedIn = context.read<AuthProvider>().isSignedIn;
+        AurumDepthRoute.to(
+          context,
+          signedIn ? const ProfileScreen() : const LoginScreen(),
+        );
+      },
+      child: SizedBox(
+        width: 36,
+        height: 36,
+        child: ClipOval(
+          child: UserAvatar(url: url, memCache: 108, fallback: fallback),
         ),
       ),
     );
   }
 }
 
-class _TabChip extends StatelessWidget {
+class _LibChip extends StatelessWidget {
   final String label;
+  final IconData? icon;
+  final bool iconOnly;
   final bool selected;
   final VoidCallback onTap;
-  const _TabChip({
+  const _LibChip({
     required this.label,
-    required this.selected,
     required this.onTap,
+    this.icon,
+    this.iconOnly = false,
+    this.selected = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    final gradient = selected ? AurumTheme.accentGradientOf(context) : null;
-    return Material(
-      color: Colors.transparent,
-      borderRadius: BorderRadius.circular(18),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(18),
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: AurumMotion.durationOrZero(AurumMotion.short2),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
+    final accent = AurumTheme.accentOf(context);
+    final onAccent =
+        ThemeData.estimateBrightnessForColor(accent) == Brightness.dark
+            ? Colors.white
+            : Colors.black;
+    final fg = selected ? onAccent : AurumTheme.textPrimaryOf(context);
+
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: iconOnly ? label : null,
+        child: Material(
+          color: selected ? accent : AurumTheme.bgSurfaceOf(context),
+          borderRadius: BorderRadius.circular(18),
+          child: InkWell(
             borderRadius: BorderRadius.circular(18),
-            gradient: gradient,
-            boxShadow: selected
-                ? [
-                    BoxShadow(
-                      color: AurumTheme.accentOf(context).withOpacity(0.35),
-                      blurRadius: 10,
-                      offset: const Offset(0, 3),
-                    ),
-                  ]
-                : null,
-          ),
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: selected
-                  ? Colors.white
-                  : AurumTheme.textSecondaryOf(context),
-              fontSize: 12.5,
-              fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+            onTap: () {
+              AurumHaptics.selection();
+              onTap();
+            },
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: iconOnly ? 10 : 16),
+              child: Center(
+                child: iconOnly
+                    ? Icon(icon, size: 18, color: fg)
+                    : Text(
+                        label,
+                        style: TextStyle(
+                          color: fg,
+                          fontSize: 13,
+                          fontWeight:
+                              selected ? FontWeight.w800 : FontWeight.w600,
+                        ),
+                      ),
+              ),
             ),
           ),
         ),
@@ -2198,330 +2388,710 @@ class _AurumAlbumRow extends StatelessWidget {
   }
 }
 
-class _AurumLibraryOverviewTab extends StatefulWidget {
-  const _AurumLibraryOverviewTab({required this.onSeeAllArtists});
+void _showPlaylistMenu(BuildContext context, AurumPlaylist playlist) {
+  showAurumModalBottomSheet(
+    context: context,
+    backgroundColor: AurumTheme.bgCardOf(context),
+    shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+    builder: (sheetContext) => SafeArea(
+      child: Wrap(
+        children: [
+          ListTile(
+            leading: Icon(
+                playlist.isPinned
+                    ? Icons.push_pin_rounded
+                    : Icons.push_pin_outlined,
+                color: AurumTheme.accentOf(context)),
+            title: Text(playlist.isPinned ? 'Unpin from top' : 'Pin to top',
+                style: TextStyle(color: AurumTheme.textPrimaryOf(context))),
+            onTap: () {
+              final pp = context.read<PlaylistProvider>();
+              Navigator.pop(sheetContext);
+              AurumHaptics.medium();
+              pp.setPinned(playlist.id, !playlist.isPinned);
+            },
+          ),
+          ListTile(
+            leading: Icon(Icons.edit_rounded, color: AurumTheme.accentOf(context)),
+            title: Text(AppLocalizations.of(context)!.commonRename, style: TextStyle(color: AurumTheme.textPrimaryOf(context))),
+            onTap: () async {
+              Navigator.pop(sheetContext);
+              if (!context.mounted) return;
+              await showDialog(
+                context: context,
+                builder: (_) => _RenamePlaylistDialog(playlist: playlist),
+              );
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.delete_rounded, color: Colors.redAccent),
+            title: Text(AppLocalizations.of(context)!.commonDelete, style: TextStyle(color: AurumTheme.textPrimaryOf(context))),
+            onTap: () async {
+              Navigator.pop(sheetContext);
+              if (!context.mounted) return;
+              final l10n = AppLocalizations.of(context)!;
+              final pp = context.read<PlaylistProvider>();
+              final confirmed = await showDialog<bool>(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  backgroundColor: AurumTheme.bgElevatedOf(context),
+                  title: Text(l10n.libraryDeletePlaylistConfirm(playlist.name),
+                      style: TextStyle(color: AurumTheme.textPrimaryOf(context))),
+                  content: Text(l10n.libraryActionCannotBeUndone,
+                      style: TextStyle(color: AurumTheme.textMutedOf(context))),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(ctx, false),
+                        child: Text(l10n.commonCancel,
+                            style: TextStyle(color: AurumTheme.textMutedOf(context)))),
+                    TextButton(
+                        onPressed: () => Navigator.pop(ctx, true),
+                        child: Text(l10n.commonDelete,
+                            style: const TextStyle(color: Colors.redAccent))),
+                  ],
+                ),
+              );
+              if (confirmed == true) await pp.deletePlaylist(playlist.id);
+            },
+          ),
+        ],
+      ),
+    ),
+  );
+}
 
-  final VoidCallback onSeeAllArtists;
+void _showLibRemoveSheet(
+  BuildContext context, {
+  required String name,
+  required String action,
+  required IconData icon,
+  required VoidCallback onRemove,
+}) {
+  showAurumModalBottomSheet(
+    context: context,
+    backgroundColor: AurumTheme.bgCardOf(context),
+    shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+    builder: (sheetContext) => SafeArea(
+      child: Wrap(
+        children: [
+          ListTile(
+            title: Text(name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    color: AurumTheme.textPrimaryOf(context),
+                    fontWeight: FontWeight.w800)),
+          ),
+          ListTile(
+            leading: Icon(icon, color: Colors.redAccent),
+            title: Text(action,
+                style: TextStyle(color: AurumTheme.textPrimaryOf(context))),
+            onTap: () {
+              Navigator.pop(sheetContext);
+              AurumHaptics.medium();
+              onRemove();
+            },
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class _LibItem {
+  final String key;
+  final String name;
+  final String subtitle;
+  final String artworkUrl;
+  final IconData fallbackIcon;
+  final bool circle;
+  final bool pinned;
+  final int lastActive;
+  final VoidCallback onTap;
+  final VoidCallback onLongPress;
+  const _LibItem({
+    required this.key,
+    required this.name,
+    required this.subtitle,
+    required this.artworkUrl,
+    required this.fallbackIcon,
+    required this.onTap,
+    required this.onLongPress,
+    this.circle = false,
+    this.pinned = false,
+    this.lastActive = 0,
+  });
+}
+
+class _AurumLibraryOverviewTab extends StatefulWidget {
+  final ValueNotifier<String> query;
+  final bool searching;
+  const _AurumLibraryOverviewTab({
+    required this.query,
+    required this.searching,
+  });
 
   @override
-  State<_AurumLibraryOverviewTab> createState() => _AurumLibraryOverviewTabState();
+  State<_AurumLibraryOverviewTab> createState() =>
+      _AurumLibraryOverviewTabState();
 }
 
 class _AurumLibraryOverviewTabState extends State<_AurumLibraryOverviewTab> {
+  // Static so the choice survives switching filters and tabs.
+  static bool _sortByName = false;
+  static bool _gridView = false;
+
+  List<_LibItem> _buildItems(
+    BuildContext context,
+    PlaylistProvider playlists,
+    FollowedArtistsProvider artists,
+    FollowedAlbumsProvider albums,
+    RecentlyPlayedProvider recent,
+  ) {
+    final l10n = AppLocalizations.of(context)!;
+
+    // One pass over history, so ranking stays cheap for large libraries.
+    final artistPlayed = <String, int>{};
+    final albumPlayed = <String, int>{};
+    final songPlayed = <String, int>{};
+    for (final song in recent.history) {
+      final at = recent.playedAtFor(song.id) ?? 0;
+      songPlayed.putIfAbsent(song.id, () => at);
+      if (song.album.isNotEmpty) {
+        albumPlayed.putIfAbsent(song.album.toLowerCase(), () => at);
+      }
+      for (final name in song.artist.split(',')) {
+        artistPlayed.putIfAbsent(name.trim().toLowerCase(), () => at);
+      }
+    }
+
+    final items = <_LibItem>[];
+
+    for (final p in playlists.playlists) {
+      var last = p.updatedAt.millisecondsSinceEpoch;
+      for (final s in p.songs) {
+        final at = songPlayed[s.id];
+        if (at != null && at > last) last = at;
+      }
+      items.add(_LibItem(
+        key: 'playlist_${p.id}',
+        name: p.name,
+        subtitle: l10n.librarySongsCount(p.songCount),
+        artworkUrl: p.coverArt ?? '',
+        fallbackIcon: Icons.queue_music_rounded,
+        pinned: p.isPinned,
+        lastActive: last,
+        onTap: () => AurumDepthRoute.to(
+            context, PlaylistDetailScreen(playlistId: p.id)),
+        onLongPress: () => _showPlaylistMenu(context, p),
+      ));
+    }
+
+    final seenArtists = <String>{};
+    for (final a in artists.followed) {
+      final id = (a['id'] ?? '').toString();
+      final name = (a['name'] ?? '').toString();
+      if (id.isEmpty || name.isEmpty || !seenArtists.add(id)) continue;
+      items.add(_LibItem(
+        key: 'artist_$id',
+        name: name,
+        subtitle: l10n.libraryArtistTag,
+        artworkUrl: (a['imageUrl'] ?? '').toString(),
+        fallbackIcon: Icons.person_rounded,
+        circle: true,
+        lastActive: artistPlayed[name.toLowerCase()] ?? 0,
+        onTap: () => AurumDepthRoute.to(
+            context, ArtistScreen(artistId: id, artistName: name)),
+        onLongPress: () => _showLibRemoveSheet(
+          context,
+          name: name,
+          action: l10n.libraryUnfollowArtist,
+          icon: Icons.person_remove_rounded,
+          onRemove: () => context.read<FollowedArtistsProvider>().toggleFollow(
+                artistId: id,
+                name: name,
+                imageUrl: (a['imageUrl'] ?? '').toString(),
+              ),
+        ),
+      ));
+    }
+
+    for (final a in albums.followed) {
+      final id = (a['id'] ?? '').toString();
+      final rawName = (a['name'] ?? '').toString();
+      final name = rawName.isEmpty ? l10n.libraryUnknownAlbum : rawName;
+      final art = (a['artworkUrl'] ?? '').toString();
+      final isMix = a['isMix'] == true;
+      if (id.isEmpty) continue;
+      items.add(_LibItem(
+        key: 'album_$id',
+        name: name,
+        subtitle: l10n.libraryAlbumTag,
+        artworkUrl: art,
+        fallbackIcon: Icons.album_rounded,
+        lastActive: albumPlayed[name.toLowerCase()] ?? 0,
+        onTap: () => AurumDepthRoute.to(
+          context,
+          isMix
+              ? MixScreen(
+                  mixId: id,
+                  mixName: name,
+                  artworkUrl: art,
+                  emoji: '',
+                  songs: context.read<FollowedAlbumsProvider>().songsFor(id),
+                )
+              : AlbumScreen(albumId: id, albumName: name, artworkUrl: art),
+        ),
+        onLongPress: () => _showLibRemoveSheet(
+          context,
+          name: name,
+          action: l10n.libraryRemoveFromSavedAlbums,
+          icon: Icons.bookmark_remove_rounded,
+          onRemove: () => context
+              .read<FollowedAlbumsProvider>()
+              .toggleFollow(albumId: id, name: name, artworkUrl: art),
+        ),
+      ));
+    }
+
+    int byName(_LibItem a, _LibItem b) =>
+        a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    items.sort((a, b) {
+      if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
+      if (_sortByName) return byName(a, b);
+      final byRecent = b.lastActive.compareTo(a.lastActive);
+      return byRecent != 0 ? byRecent : byName(a, b);
+    });
+    return items;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final favorites = context.watch<FavoritesProvider>();
-    final downloadedCount =
-        context.select<DownloadProvider, int>((d) => d.completed.length);
-    final recentlyPlayed = context.watch<RecentlyPlayedProvider>();
     final playlists = context.watch<PlaylistProvider>();
-    final followedArtists = context.watch<FollowedArtistsProvider>();
-
-    final likedCount = favorites.favorites.length;
-    final recent = recentlyPlayed.history.take(10).toList();
-    final hasRecent = recent.isNotEmpty;
-    final heroTitle = !hasRecent
-        ? AppLocalizations.of(context)!.libraryYourLibrary
-        : (recent.first.album.isNotEmpty ? recent.first.album : recent.first.title);
-    final previewPlaylists =
-        PlaylistProvider.pinnedFirst(playlists.playlists).take(2).toList();
-    final seenPreviewArtistIds = <String>{};
-    final previewArtists = followedArtists.followed.where((m) {
-      final aid = (m['id'] ?? '').toString();
-      final aname = (m['name'] ?? '').toString();
-      if (aid.isEmpty || aname.isEmpty) return false;
-      return seenPreviewArtistIds.add(aid);
-    }).take(8).toList();
+    final artists = context.watch<FollowedArtistsProvider>();
+    final albums = context.watch<FollowedAlbumsProvider>();
+    final recent = context.watch<RecentlyPlayedProvider>();
+    final items =
+        _buildItems(context, playlists, artists, albums, recent);
+    final loading =
+        playlists.isLoading || artists.isLoading || albums.isLoading;
+    final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
 
     return CustomScrollView(
+      key: const PageStorageKey('aurum_library_overview'),
       physics: const BouncingScrollPhysics(),
-      cacheExtent: 1200,
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       slivers: [
-        const SliverToBoxAdapter(child: SizedBox(height: 6)),
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: _HeroActionCard(
-              eyebrow: hasRecent ? AppLocalizations.of(context)!.libraryMostPlayed : null,
-              title: heroTitle,
-              subtitle: hasRecent
-                  ? (recent.first.artist.isNotEmpty ? recent.first.artist : AppLocalizations.of(context)!.libraryUnknownArtist)
-                  : AppLocalizations.of(context)!.libraryStartPlayingToGrow,
-              buttonLabel: AppLocalizations.of(context)!.commonPlayAll,
-              icon: Icons.play_arrow_rounded,
-              leading: !hasRecent
-                  ? null
-                  : ClipRRect(
-                      borderRadius: BorderRadius.circular(14),
-                      child: AurumArtwork(url: recent.first.artworkUrl, size: 68, borderRadius: 14),
-                    ),
-              onButtonTap: !hasRecent
-                  ? null
-                  : () => context.read<PlayerProvider>().playSong(
-                        recent.first,
-                        queue: recent,
-                        index: 0,
-                        curatedQueue: true,
-                      ),
-              onMoreTap: !hasRecent
-                  ? null
-                  : () => showAurumSongOptionsSheet(context, recent.first),
-            ),
-          ),
-        ),
-        const SliverToBoxAdapter(child: SizedBox(height: 18)),
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: _QuickAccessGrid(
-              likedCount: likedCount,
-              downloadedCount: downloadedCount,
-            ),
-          ),
-        ),
-        if (recent.isNotEmpty) ...[
-          const SliverToBoxAdapter(child: SizedBox(height: 26)),
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-              child: Row(
-                children: [
-                  Text(
-                    AppLocalizations.of(context)!.libraryRecentlyPlayed,
-                    style: TextStyle(
-                      color: AurumTheme.textPrimaryOf(context),
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const Spacer(),
-                  GestureDetector(
-                    onTap: () {
-                      AurumHaptics.light();
-                      AurumDepthRoute.to(context, const _HistoryScreen());
-                    },
-                    behavior: HitTestBehavior.opaque,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            AppLocalizations.of(context)!.commonSeeAll,
+        if (!widget.searching) ...[
+          const SliverToBoxAdapter(child: _LibraryPins()),
+          SliverToBoxAdapter(child: _buildSortRow(context)),
+        ],
+        ValueListenableBuilder<String>(
+          valueListenable: widget.query,
+          builder: (context, query, _) {
+            final visible = query.isEmpty
+                ? items
+                : items
+                    .where((i) => i.name.toLowerCase().contains(query))
+                    .toList();
+
+            if (visible.isEmpty) {
+              if (loading) {
+                return const SliverToBoxAdapter(child: SizedBox.shrink());
+              }
+              final l10n = AppLocalizations.of(context)!;
+              return SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 24, 16, 0),
+                  child: query.isEmpty
+                      ? _AurumEmptyState(
+                          icon: Icons.library_music_rounded,
+                          title: l10n.libraryNothingHereYet,
+                          subtitle: l10n.libraryCreateFromSongMenu,
+                        )
+                      : Center(
+                          child: Text(
+                            l10n.browseNoResults,
                             style: TextStyle(
-                              color: AurumTheme.accentOf(context),
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                            ),
+                                color: AurumTheme.textMutedOf(context)),
                           ),
-                          const SizedBox(width: 2),
-                          Icon(
-                            Icons.chevron_right_rounded,
-                            color: AurumTheme.accentOf(context),
-                            size: 18,
-                          ),
-                        ],
+                        ),
+                ),
+              );
+            }
+
+            if (_gridView) {
+              return SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                sliver: SliverLayoutBuilder(
+                  builder: (context, constraints) {
+                    final width = constraints.crossAxisExtent;
+                    final columns = (width / 130).floor().clamp(2, 6);
+                    final tile = (width - 12 * (columns - 1)) / columns;
+                    return SliverGrid(
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: columns,
+                        crossAxisSpacing: 12,
+                        mainAxisSpacing: 12,
+                        mainAxisExtent: tile + 46 * math.max(1.0, textScale),
                       ),
-                    ),
-                  ),
-                ],
+                      delegate: SliverChildBuilderDelegate(
+                        (context, i) => _LibGridTile(
+                          key: ValueKey(visible[i].key),
+                          item: visible[i],
+                          size: tile,
+                        ),
+                        childCount: visible.length,
+                      ),
+                    );
+                  },
+                ),
+              );
+            }
+
+            return SliverFixedExtentList(
+              itemExtent: math.max(72.0, 24 + 40 * textScale),
+              delegate: SliverChildBuilderDelegate(
+                (context, i) => _LibListRow(
+                  key: ValueKey(visible[i].key),
+                  item: visible[i],
+                ),
+                childCount: visible.length,
               ),
+            );
+          },
+        ),
+        // Clears the mini player and bottom navigation.
+        const SliverToBoxAdapter(child: SizedBox(height: 130)),
+      ],
+    );
+  }
+
+  Widget _buildSortRow(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final fg = AurumTheme.textPrimaryOf(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 8, 4, 4),
+      child: Row(
+        children: [
+          TextButton.icon(
+            onPressed: () {
+              AurumHaptics.selection();
+              setState(() => _sortByName = !_sortByName);
+            },
+            icon: Icon(Icons.swap_vert_rounded, size: 18, color: fg),
+            label: Text(
+              _sortByName ? l10n.librarySortName : l10n.libraryHistoryRecent,
+              style: TextStyle(
+                  color: fg, fontSize: 13, fontWeight: FontWeight.w700),
             ),
           ),
-          SliverToBoxAdapter(
-            child: SizedBox(
-              height: 168,
-              child: ListView.builder(
-                scrollDirection: Axis.horizontal,
-                physics: const BouncingScrollPhysics(),
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                itemCount: recent.length,
-                itemBuilder: (context, i) => Padding(
-                  padding: const EdgeInsets.only(right: 14),
-                  child: _RecentlyPlayedCard(
-                    song: recent[i],
-                    queue: recent,
-                    index: i,
-                  ),
-                ),
-              ),
+          const Spacer(),
+          _HeaderButton(
+            icon: Icons.history_rounded,
+            label: l10n.libraryHistory,
+            onTap: () => AurumDepthRoute.to(context, const _HistoryScreen()),
+          ),
+          _HeaderButton(
+            icon: _gridView
+                ? Icons.view_list_rounded
+                : Icons.grid_view_rounded,
+            label: _gridView ? 'List view' : 'Grid view',
+            onTap: () => setState(() => _gridView = !_gridView),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LibraryPins extends StatelessWidget {
+  const _LibraryPins();
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final liked =
+        context.select<FavoritesProvider, int>((f) => f.favorites.length);
+    final downloaded =
+        context.select<DownloadProvider, int>((d) => d.completed.length);
+
+    Widget pair(Widget a, Widget b) => Row(
+          children: [
+            Expanded(child: a),
+            const SizedBox(width: 8),
+            Expanded(child: b),
+          ],
+        );
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Column(
+        children: [
+          pair(
+            _LibPin(
+              icon: Icons.favorite_rounded,
+              color: const Color(0xFF8E3B4A),
+              title: l10n.libraryLikedSongs,
+              subtitle: l10n.libraryTracksCount(liked),
+              onTap: () => AurumDepthRoute.to(context, const LikedScreen()),
+            ),
+            _LibPin(
+              icon: Icons.download_done_rounded,
+              color: const Color(0xFF2F6B55),
+              title: l10n.libraryDownloaded,
+              subtitle: l10n.libraryTracksCount(downloaded),
+              onTap: () =>
+                  AurumDepthRoute.to(context, const DownloadsScreen()),
+            ),
+          ),
+          const SizedBox(height: 8),
+          pair(
+            _LibPin(
+              icon: Icons.trending_up_rounded,
+              color: const Color(0xFF8A6A1F),
+              title: l10n.libraryMyTop50,
+              subtitle: l10n.libraryAllTime,
+              onTap: () =>
+                  AurumDepthRoute.to(context, const _TopSongsScreen()),
+            ),
+            _LibPin(
+              icon: Icons.folder_rounded,
+              color: const Color(0xFF3A4F7A),
+              title: l10n.libraryLocalFiles,
+              subtitle: l10n.libraryOnDevice,
+              onTap: () =>
+                  AurumDepthRoute.to(context, const _LocalFilesScreen()),
             ),
           ),
         ],
-        const SliverToBoxAdapter(child: SizedBox(height: 26)),
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-            child: Row(
-              children: [
-                Text(
-                  AppLocalizations.of(context)!.libraryYourPlaylists,
-                  style: TextStyle(
-                    color: AurumTheme.textPrimaryOf(context),
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const Spacer(),
-                GestureDetector(
-                  onTap: () => AurumDepthRoute.to(context, const PlaylistsScreen()),
-                  behavior: HitTestBehavior.opaque,
-                  child: Text(
-                    AppLocalizations.of(context)!.commonSeeAll,
-                    style: TextStyle(
-                      color: AurumTheme.accentOf(context),
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
+      ),
+    );
+  }
+}
+
+class _LibPin extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+  const _LibPin({
+    required this.icon,
+    required this.color,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final height =
+        math.max(
+        56.0, 16 + 34 * MediaQuery.textScalerOf(context).scale(14) / 14);
+    return Material(
+      color: AurumTheme.bgSurfaceOf(context),
+      borderRadius: BorderRadius.circular(8),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () {
+          AurumHaptics.light();
+          onTap();
+        },
+        child: SizedBox(
+          height: height,
+          child: Row(
+            children: [
+              Container(
+                width: 52,
+                height: height,
+                color: color,
+                child: Icon(icon, color: Colors.white, size: 22),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: AurumTheme.textPrimaryOf(context),
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
-                  ),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: AurumTheme.textMutedOf(context),
+                        fontSize: 11,
+                      ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
+              const SizedBox(width: 6),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LibArtwork extends StatelessWidget {
+  final _LibItem item;
+  final double size;
+  final double radius;
+  const _LibArtwork({
+    required this.item,
+    required this.size,
+    required this.radius,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final r = item.circle ? size / 2 : radius;
+    if (item.artworkUrl.isEmpty) {
+      return Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          color: AurumTheme.bgSurfaceOf(context),
+          borderRadius: BorderRadius.circular(r),
+        ),
+        child: Icon(item.fallbackIcon,
+            color: AurumTheme.accentOf(context), size: size * 0.42),
+      );
+    }
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(r),
+      child: AurumArtwork(url: item.artworkUrl, size: size, borderRadius: r),
+    );
+  }
+}
+
+class _LibSubtitle extends StatelessWidget {
+  final _LibItem item;
+  const _LibSubtitle({required this.item});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        if (item.pinned) ...[
+          Icon(Icons.push_pin_rounded,
+              size: 12, color: AurumTheme.accentOf(context)),
+          const SizedBox(width: 4),
+        ],
+        Flexible(
+          child: Text(
+            item.subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: AurumTheme.textMutedOf(context),
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
             ),
           ),
         ),
-        if (playlists.playlists.isEmpty)
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 110),
-              child: GestureDetector(
-                onTap: () => AurumDepthRoute.to(context, const PlaylistsScreen()),
-                child: _AurumEmptyState(
-                  icon: Icons.playlist_play_rounded,
-                  title: AppLocalizations.of(context)!.libraryNoPlaylistsYet,
-                  subtitle: AppLocalizations.of(context)!.libraryCreateFromSongMenu,
-                ),
-              ),
-            ),
-          )
-        else
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 26),
-            sliver: SliverList(
-              delegate: SliverChildBuilderDelegate(
-                (context, i) => Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: _AurumPlaylistRow(playlist: previewPlaylists[i]),
-                ),
-                childCount: previewPlaylists.length,
-              ),
-            ),
-          ),
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-            child: Row(
-              children: [
-                Text(
-                  AppLocalizations.of(context)!.libraryYourArtists,
-                  style: TextStyle(
-                    color: AurumTheme.textPrimaryOf(context),
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const Spacer(),
-                GestureDetector(
-                  onTap: widget.onSeeAllArtists,
-                  behavior: HitTestBehavior.opaque,
-                  child: Text(
-                    AppLocalizations.of(context)!.commonSeeAll,
-                    style: TextStyle(
-                      color: AurumTheme.accentOf(context),
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        if (previewArtists.isEmpty)
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 110),
-              child: GestureDetector(
-                onTap: widget.onSeeAllArtists,
-                child: _AurumEmptyState(
-                  icon: Icons.person_rounded,
-                  title: AppLocalizations.of(context)!.libraryNoArtistsSavedYet,
-                  subtitle: AppLocalizations.of(context)!.libraryFollowArtistToSeeHere,
-                ),
-              ),
-            ),
-          )
-        else
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: 110),
-              child: SizedBox(
-                height: 128,
-                child: ListView.builder(
-                  scrollDirection: Axis.horizontal,
-                  physics: const BouncingScrollPhysics(),
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                  itemCount: previewArtists.length,
-                  itemBuilder: (context, i) => Padding(
-                    padding: const EdgeInsets.only(right: 14),
-                    child: _AurumArtistPreviewCard(artist: previewArtists[i]),
-                  ),
-                ),
-              ),
-            ),
-          ),
       ],
     );
   }
 }
 
-class _AurumArtistPreviewCard extends StatelessWidget {
-  final Map<String, dynamic> artist;
-  const _AurumArtistPreviewCard({required this.artist});
+class _LibListRow extends StatelessWidget {
+  final _LibItem item;
+  const _LibListRow({super.key, required this.item});
 
   @override
   Widget build(BuildContext context) {
-    final id = (artist['id'] ?? '').toString();
-    final name = (artist['name'] ?? '').toString();
-    final imageUrl = (artist['imageUrl'] ?? '').toString();
-
-    return SizedBox(
-      width: 84,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(16),
-          onTap: () {
-            AurumHaptics.selection();
-            AurumDepthRoute.to(context, ArtistScreen(artistId: id, artistName: name));
-          },
-          child: Column(
-            children: [
-              ClipOval(
-                child: imageUrl.isEmpty
-                    ? Container(
-                        width: 72,
-                        height: 72,
-                        color: AurumTheme.bgSurfaceOf(context),
-                        child: Icon(Icons.person_rounded,
-                            color: AurumTheme.accentOf(context), size: 30),
-                      )
-                    : AurumArtwork(url: imageUrl, size: 72, borderRadius: 36),
+    return InkWell(
+      onTap: () {
+        AurumHaptics.selection();
+        item.onTap();
+      },
+      onLongPress: () {
+        AurumHaptics.medium();
+        item.onLongPress();
+      },
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Row(
+          children: [
+            _LibArtwork(item: item, size: 60, radius: 6),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    item.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: AurumTheme.textPrimaryOf(context),
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  _LibSubtitle(item: item),
+                ],
               ),
-              const SizedBox(height: 8),
-              Text(
-                name.isEmpty ? AppLocalizations.of(context)!.libraryUnknown : name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: AurumTheme.textPrimaryOf(context),
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
+      ),
+    );
+  }
+}
+
+class _LibGridTile extends StatelessWidget {
+  final _LibItem item;
+  final double size;
+  const _LibGridTile({super.key, required this.item, required this.size});
+
+  @override
+  Widget build(BuildContext context) {
+    return AurumPressable(
+      scaleAmount: 0.96,
+      haptic: false,
+      onTap: () {
+        AurumHaptics.selection();
+        item.onTap();
+      },
+      onLongPress: () {
+        AurumHaptics.medium();
+        item.onLongPress();
+      },
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _LibArtwork(item: item, size: size, radius: 10),
+          const SizedBox(height: 6),
+          Text(
+            item.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: AurumTheme.textPrimaryOf(context),
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          _LibSubtitle(item: item),
+        ],
       ),
     );
   }
@@ -2756,278 +3326,6 @@ class _AurumPlaylistsTabState extends State<_AurumPlaylistsTab> {
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
       builder: (sheetContext) => _ManageTagsSheet(pp: pp),
-    );
-  }
-}
-
-class _QuickAccessGrid extends StatelessWidget {
-  final int likedCount;
-  final int downloadedCount;
-  const _QuickAccessGrid({required this.likedCount, required this.downloadedCount});
-
-  @override
-  Widget build(BuildContext context) {
-    return GridView.count(
-      crossAxisCount: 2,
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      mainAxisSpacing: 14,
-      crossAxisSpacing: 14,
-      childAspectRatio: 1.7,
-      children: [
-        _QuickAccessCard(
-          icon: Icons.favorite_rounded,
-          iconColor: Colors.redAccent,
-          title: AppLocalizations.of(context)!.libraryLikedSongs,
-          subtitle: AppLocalizations.of(context)!.libraryTracksCount(likedCount),
-          onTap: () => AurumDepthRoute.to(context, const LikedScreen()),
-        ),
-        _QuickAccessCard(
-          icon: Icons.check_circle_rounded,
-          iconColor: AurumTheme.accentOf(context),
-          title: AppLocalizations.of(context)!.libraryOffline,
-          subtitle: downloadedCount == 0 ? AppLocalizations.of(context)!.libraryDownloaded : AppLocalizations.of(context)!.libraryDownloadedLowerCount(downloadedCount),
-          onTap: () => AurumDepthRoute.to(context, const DownloadsScreen()),
-        ),
-        _QuickAccessCard(
-          icon: Icons.trending_up_rounded,
-          iconColor: AurumTheme.accentOf(context),
-          title: AppLocalizations.of(context)!.libraryMyTop50,
-          subtitle: AppLocalizations.of(context)!.libraryAllTime,
-          onTap: () => AurumDepthRoute.to(context, const _TopSongsScreen()),
-        ),
-        _QuickAccessCard(
-          icon: Icons.folder_rounded,
-          iconColor: AurumTheme.accentOf(context),
-          title: AppLocalizations.of(context)!.libraryLocalFiles,
-          subtitle: AppLocalizations.of(context)!.libraryOnDevice,
-          onTap: () => AurumDepthRoute.to(context, const _LocalFilesScreen()),
-        ),
-        _QuickAccessCard(
-          icon: Icons.history_rounded,
-          iconColor: AurumTheme.accentOf(context),
-          title: AppLocalizations.of(context)!.libraryHistory,
-          subtitle: AppLocalizations.of(context)!.libraryRecentlyPlayed,
-          onTap: () => AurumDepthRoute.to(context, const _HistoryScreen()),
-        ),
-      ],
-    );
-  }
-}
-
-class _QuickAccessCard extends StatelessWidget {
-  final IconData icon;
-  final Color iconColor;
-  final String title;
-  final String subtitle;
-  final VoidCallback onTap;
-  const _QuickAccessCard({
-    required this.icon,
-    required this.iconColor,
-    required this.title,
-    required this.subtitle,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: AurumTheme.bgSurfaceOf(context),
-      borderRadius: BorderRadius.circular(20),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(20),
-        onTap: () {
-          AurumHaptics.light();
-          onTap();
-        },
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: iconColor.withOpacity(0.15),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(icon, color: iconColor, size: 20),
-              ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: AurumTheme.textPrimaryOf(context),
-                      fontSize: 16.5,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    subtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: AurumTheme.textMutedOf(context),
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _RecentlyPlayedCard extends StatelessWidget {
-  final Song song;
-  final List<Song> queue;
-  final int index;
-  const _RecentlyPlayedCard({
-    required this.song,
-    required this.queue,
-    required this.index,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 128,
-      child: AurumPressable(
-        onTap: () {
-          AurumHaptics.selection();
-          context.read<PlayerProvider>().playSong(
-                song,
-                queue: queue,
-                index: index,
-                curatedQueue: true,
-              );
-        },
-        scaleAmount: 0.95,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Stack(
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(16),
-                  child: AurumArtwork(url: song.artworkUrl, size: 128, borderRadius: 16),
-                ),
-                Positioned(
-                  right: 8,
-                  bottom: 8,
-                  child: Material(
-                    color: AurumTheme.accentOf(context),
-                    shape: const CircleBorder(),
-                    child: Padding(
-                      padding: const EdgeInsets.all(7),
-                      child: Icon(Icons.play_arrow_rounded, color: Colors.white, size: 16),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              song.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: AurumTheme.textPrimaryOf(context),
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            Text(
-              song.artist.isEmpty ? AppLocalizations.of(context)!.libraryUnknownArtist : song.artist,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: AurumTheme.textMutedOf(context),
-                fontSize: 11.5,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _AurumPlaylistRow extends StatelessWidget {
-  final AurumPlaylist playlist;
-  const _AurumPlaylistRow({required this.playlist});
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: AurumTheme.bgSurfaceOf(context),
-      borderRadius: BorderRadius.circular(18),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(18),
-        onTap: () => AurumDepthRoute.to(
-          context,
-          PlaylistDetailScreen(playlistId: playlist.id),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          child: Row(
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: playlist.coverArt == null || playlist.coverArt!.isEmpty
-                    ? Container(
-                        width: 48,
-                        height: 48,
-                        color: AurumTheme.bgSurfaceOf(context),
-                        child: Icon(Icons.playlist_play_rounded,
-                            color: AurumTheme.accentOf(context), size: 22),
-                      )
-                    : AurumArtwork(url: playlist.coverArt!, size: 48, borderRadius: 12),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      playlist.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: AurumTheme.textPrimaryOf(context),
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      AppLocalizations.of(context)!.librarySongsCount(playlist.songCount),
-                      style: TextStyle(
-                        color: AurumTheme.textMutedOf(context),
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Icon(Icons.chevron_right_rounded, color: AurumTheme.textMutedOf(context)),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }
@@ -3640,79 +3938,6 @@ class _PlaylistListRowState extends State<_PlaylistListRow> {
       ),
     );
     return row;
-  }
-
-  void _showPlaylistMenu(BuildContext context, AurumPlaylist playlist) {
-    showAurumModalBottomSheet(
-      context: context,
-      backgroundColor: AurumTheme.bgCardOf(context),
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (sheetContext) => SafeArea(
-        child: Wrap(
-          children: [
-            ListTile(
-              leading: Icon(
-                  playlist.isPinned
-                      ? Icons.push_pin_rounded
-                      : Icons.push_pin_outlined,
-                  color: AurumTheme.accentOf(context)),
-              title: Text(playlist.isPinned ? 'Unpin from top' : 'Pin to top',
-                  style: TextStyle(color: AurumTheme.textPrimaryOf(context))),
-              onTap: () {
-                final pp = context.read<PlaylistProvider>();
-                Navigator.pop(sheetContext);
-                AurumHaptics.medium();
-                pp.setPinned(playlist.id, !playlist.isPinned);
-              },
-            ),
-            ListTile(
-              leading: Icon(Icons.edit_rounded, color: AurumTheme.accentOf(context)),
-              title: Text(AppLocalizations.of(context)!.commonRename, style: TextStyle(color: AurumTheme.textPrimaryOf(context))),
-              onTap: () async {
-                Navigator.pop(sheetContext);
-                if (!context.mounted) return;
-                await showDialog(
-                  context: context,
-                  builder: (_) => _RenamePlaylistDialog(playlist: playlist),
-                );
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.delete_rounded, color: Colors.redAccent),
-              title: Text(AppLocalizations.of(context)!.commonDelete, style: TextStyle(color: AurumTheme.textPrimaryOf(context))),
-              onTap: () async {
-                Navigator.pop(sheetContext);
-                if (!context.mounted) return;
-                final l10n = AppLocalizations.of(context)!;
-                final pp = context.read<PlaylistProvider>();
-                final confirmed = await showDialog<bool>(
-                  context: context,
-                  builder: (ctx) => AlertDialog(
-                    backgroundColor: AurumTheme.bgElevatedOf(context),
-                    title: Text(l10n.libraryDeletePlaylistConfirm(playlist.name),
-                        style: TextStyle(color: AurumTheme.textPrimaryOf(context))),
-                    content: Text(l10n.libraryActionCannotBeUndone,
-                        style: TextStyle(color: AurumTheme.textMutedOf(context))),
-                    actions: [
-                      TextButton(
-                          onPressed: () => Navigator.pop(ctx, false),
-                          child: Text(l10n.commonCancel,
-                              style: TextStyle(color: AurumTheme.textMutedOf(context)))),
-                      TextButton(
-                          onPressed: () => Navigator.pop(ctx, true),
-                          child: Text(l10n.commonDelete,
-                              style: const TextStyle(color: Colors.redAccent))),
-                    ],
-                  ),
-                );
-                if (confirmed == true) await pp.deletePlaylist(playlist.id);
-              },
-            ),
-          ],
-        ),
-      ),
-    );
   }
 }
 

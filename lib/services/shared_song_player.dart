@@ -5,6 +5,8 @@
 // file, via any medium, is strictly prohibited. See LICENSE.
 // ─────────────────────────────────────────────────────────────────
 
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 import 'package:provider/provider.dart';
 
@@ -59,8 +61,15 @@ class SharedSongPlayer {
     final query = '$title $artist'.trim();
     final searchTerm = query.isEmpty ? id : query;
 
+    // On a cold start the song server can still be waking up, so wake it
+    // and give the search a few more tries before giving up.
+    if (!isYt) unawaited(ApiService.wakeSaavn());
+    const maxSearchAttempts = 6;
+
     Song? song;
-    for (var attempt = 0; attempt < 3 && song == null; attempt++) {
+    for (var attempt = 0;
+        attempt < maxSearchAttempts && song == null;
+        attempt++) {
       if (token != _token) return;
       try {
         final results = isYt
@@ -77,8 +86,9 @@ class SharedSongPlayer {
           song = _pick(results, id, title);
         }
       } catch (_) {}
-      if (song == null && attempt < 2) {
-        await Future<void>.delayed(const Duration(milliseconds: 700));
+      if (song == null && attempt < maxSearchAttempts - 1) {
+        await Future<void>.delayed(
+            Duration(milliseconds: 800 * (attempt + 1)));
       }
     }
 
