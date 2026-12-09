@@ -26,6 +26,9 @@ import 'services/update_push_service.dart';
 import 'services/update_service.dart';
 import 'services/api_service.dart';
 import 'services/share_card_service.dart';
+import 'services/playlist_share_service.dart';
+import 'widgets/shared_playlist_sheet.dart';
+import 'widgets/aurum_snack.dart';
 import 'services/home_feed_cache.dart';
 import 'services/recommendation_engine.dart';
 import 'services/auth_service.dart';
@@ -235,6 +238,10 @@ Future<void> _waitForNavigator() async {
 
 void _handleJamLink(Uri uri) {
   try {
+    if (PlaylistShareService.isPlaylistUri(uri)) {
+      unawaited(_openSharedPlaylist(uri));
+      return;
+    }
     String? tvRaw;
     if (uri.scheme == 'astra' && uri.host == 'tv' && uri.pathSegments.isNotEmpty) {
       tvRaw = uri.pathSegments.first;
@@ -284,6 +291,20 @@ void _handleJamLink(Uri uri) {
     navigatorKey.currentState?.push(
       AurumPageRoute(builder: (_) => JamScreen(initialCode: code)),
     );
+  } catch (_) {}
+}
+
+Future<void> _openSharedPlaylist(Uri uri) async {
+  try {
+    await _waitForNavigator();
+    final data = await PlaylistShareService.resolve(uri);
+    final ctx = navigatorKey.currentContext;
+    if (ctx == null) return;
+    if (data == null || data.songs.isEmpty) {
+      AurumSnack.show(ctx, "This playlist link isn't valid or has expired");
+      return;
+    }
+    await showSharedPlaylistSheet(ctx, data);
   } catch (_) {}
 }
 

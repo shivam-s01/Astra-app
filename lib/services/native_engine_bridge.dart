@@ -337,11 +337,33 @@ class NativeAudioEngine {
   Future<void> autoSleepGuardConsumeLastAutoPause() =>
       _method.invokeMethod('autoSleepGuardConsumeLastAutoPause');
 
-  Future<String?> resolveForDownload(Song song) async {
+  Future<void> downloadServiceUpdate({
+    required String title,
+    required String text,
+    required int progress,
+    bool indeterminate = false,
+  }) async {
+    try {
+      await _method.invokeMethod('downloadServiceUpdate', {
+        'title': title,
+        'text': text,
+        'progress': progress,
+        'indeterminate': indeterminate,
+      });
+    } catch (_) {}
+  }
+
+  Future<void> downloadServiceStop() async {
+    try {
+      await _method.invokeMethod('downloadServiceStop');
+    } catch (_) {}
+  }
+
+  Future<String?> resolveForDownload(Song song, {bool forceRefresh = false}) async {
     try {
       final result = await _method.invokeMethod<String>(
         'resolveForDownload',
-        {'song': _songToArgs(song)},
+        {'song': _songToArgs(song), 'forceRefresh': forceRefresh},
       );
       return result;
     } catch (_) {

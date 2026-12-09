@@ -31,6 +31,7 @@ import '../providers/download_provider.dart';
 import '../providers/playlist_provider.dart';
 import '../services/api_service.dart' show ApiService;
 import '../services/playlist_import_service.dart';
+import '../services/playlist_share_service.dart';
 import '../models/artist.dart';
 import '../widgets/aurum_snack.dart';
 import '../widgets/aurum_coach_tip.dart';
@@ -5012,6 +5013,18 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
               },
             ),
             if (pl.songs.isNotEmpty)
+              ListTile(
+                leading: Icon(Icons.link_rounded,
+                    color: AurumTheme.accentOf(context)),
+                title: Text('Share playlist link',
+                    style:
+                        TextStyle(color: AurumTheme.textPrimaryOf(context))),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  PlaylistShareService.share(context, pl);
+                },
+              ),
+            if (pl.songs.isNotEmpty)
               Builder(builder: (ctx2) {
                 final dl = ctx2.watch<DownloadProvider>();
                 final allDownloaded =
@@ -6261,6 +6274,42 @@ class _ImportPlaylistDialogState extends State<_ImportPlaylistDialog> {
     final link = _linkCtrl.text.trim();
     if (link.isEmpty) {
       setState(() => _errorText = l10n.libraryImportLinkEmptyError);
+      return;
+    }
+    final sharedUri = PlaylistShareService.extractUri(link);
+    if (sharedUri != null) {
+      FocusScope.of(context).unfocus();
+      final pp0 = context.read<PlaylistProvider>();
+      final host0 = widget.hostContext;
+      final cancel0 = ImportCancelToken();
+      setState(() {
+        _stage = _ImportStage.working;
+        _errorText = null;
+        _cancel = cancel0;
+        _progress =
+            const PlaylistImportProgress(phase: PlaylistImportPhase.reading);
+      });
+      final data = await PlaylistShareService.resolve(sharedUri);
+      if (!mounted || cancel0.isCancelled) return;
+      if (data == null || data.songs.isEmpty) {
+        setState(() {
+          _stage = _ImportStage.idle;
+          _progress = null;
+          _errorText = "This Astra playlist link isn't valid or has expired";
+        });
+        return;
+      }
+      final imported =
+          await pp0.addImportedPlaylist(name: data.name, songs: data.songs);
+      if (!mounted || cancel0.isCancelled) return;
+      Navigator.pop(context);
+      if (host0.mounted) {
+        AurumSnack.show(host0, '${data.songs.length} songs imported');
+        AurumDepthRoute.to(
+          host0,
+          PlaylistDetailScreen(playlistId: imported.id),
+        );
+      }
       return;
     }
     FocusScope.of(context).unfocus();
@@ -7974,18 +8023,72 @@ class _InProgressList extends StatelessWidget {
         message: l10n.libraryDownloadFromPlayerDesc,
       );
     }
+    final dl = context.read<DownloadProvider>();
+    final anyActive = items.any((d) => d.isDownloading);
+    final anyPaused = items.any((d) => d.isPaused);
+    final speed = dl.totalSpeedBps;
+    final accent = AurumTheme.accentOf(context);
     return ListView.builder(
       key: const PageStorageKey('downloads_in_progress'),
       physics: const BouncingScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
       cacheExtent: 1200,
-      itemCount: items.length,
-      itemBuilder: (context, i) => _DownloadTileEntrance(
-        key: ValueKey('dl_prog_${items[i].song.id}'),
-        child: _InProgressCard(item: items[i]),
-      ),
+      itemCount: items.length + 1,
+      itemBuilder: (context, i) {
+        if (i == 0) {
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Row(
+              children: [
+                if (speed > 1)
+                  Text(_formatSpeed(speed),
+                      style: TextStyle(
+                          color: AurumTheme.textMutedOf(context),
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600)),
+                const Spacer(),
+                if (anyActive)
+                  TextButton.icon(
+                    onPressed: () => dl.pauseAll(),
+                    icon: Icon(Icons.pause_rounded, size: 18, color: accent),
+                    label: Text('Pause all', style: TextStyle(color: accent)),
+                  ),
+                if (anyPaused)
+                  TextButton.icon(
+                    onPressed: () => dl.resumeAll(),
+                    icon: Icon(Icons.play_arrow_rounded, size: 18, color: accent),
+                    label: Text('Resume all', style: TextStyle(color: accent)),
+                  ),
+              ],
+            ),
+          );
+        }
+        final item = items[i - 1];
+        return _DownloadTileEntrance(
+          key: ValueKey('dl_prog_${item.song.id}'),
+          child: _InProgressCard(item: item),
+        );
+      },
     );
   }
+}
+
+String _formatSpeed(double bps) {
+  const mb = 1024 * 1024;
+  if (bps >= mb) return '${(bps / mb).toStringAsFixed(1)} MB/s';
+  return '${(bps / 1024).round()} KB/s';
+}
+
+String _downloadLine(DownloadItem item, String percent) {
+  final parts = <String>['$percent%'];
+  if (item.speedBps > 1) {
+    parts.add(_formatSpeed(item.speedBps));
+    final eta = item.etaSeconds;
+    if (eta != null) {
+      parts.add(eta >= 60 ? '${eta ~/ 60}m ${eta % 60}s left' : '${eta}s left');
+    }
+  }
+  return parts.join(' · ');
 }
 
 class _DownloadsEmptyState extends StatelessWidget {
@@ -8082,8 +8185,10 @@ class _InProgressCard extends StatelessWidget {
                       item.isFailed
                           ? l10n.libraryDownloadFailedTapRetry
                           : item.isPaused
-                              ? l10n.libraryDownloadPaused
-                              : '$percent%',
+                              ? (item.note ?? l10n.libraryDownloadPaused)
+                              : item.isQueued
+                                  ? 'Waiting…'
+                                  : _downloadLine(item, percent),
                       style: TextStyle(
                           color: item.isFailed
                               ? Colors.redAccent

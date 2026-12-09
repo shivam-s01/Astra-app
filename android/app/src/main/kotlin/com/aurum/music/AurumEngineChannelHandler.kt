@@ -425,11 +425,25 @@ class AurumEngineChannelHandler(context: Context, messenger: BinaryMessenger) {
                     engine.effects.exitPremiumSoundCompare()
                     result.success(null)
                 }
+                "downloadServiceUpdate" -> {
+                    AurumDownloadService.update(
+                        appContext,
+                        call.argument<String>("title") ?: "Downloading",
+                        call.argument<String>("text") ?: "",
+                        call.argument<Int>("progress") ?: 0,
+                        call.argument<Boolean>("indeterminate") ?: false,
+                    )
+                    result.success(null)
+                }
+                "downloadServiceStop" -> {
+                    AurumDownloadService.stop(appContext)
+                    result.success(null)
+                }
                 "resolveForDownload" -> {
                     val song = parseSong(call.argument<Map<String, Any?>>("song")!!)
                     scope.launch {
                         val url = try {
-                            resolver.resolve(song, forceRefresh = false)
+                            resolver.resolve(song, forceRefresh = call.argument<Boolean>("forceRefresh") ?: false)
                         } catch (e: Exception) {
                             null
                         }
