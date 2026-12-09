@@ -37,6 +37,7 @@ import '../services/audio_prefs.dart';
 import '../services/lyrics_translation_service.dart';
 import '../services/lyrics_translation_handle.dart';
 import '../widgets/aurum_artwork.dart';
+import '../widgets/swipeable_artwork.dart';
 import '../widgets/aurum_pressable.dart';
 import '../widgets/aurum_like_button.dart';
 import '../widgets/aurum_play_pause_icon.dart';
@@ -69,8 +70,6 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
   late final Animation<double> _titleFadeAnim;
   late final Animation<Offset> _titleSlideAnim;
 
-  late final AnimationController _artworkCtrl;
-  late final Animation<double> _artworkAnim;
 
   late final AnimationController _playBtnCtrl;
   late final Animation<double> _playBtnAnim;
@@ -112,7 +111,6 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
   bool _isFirstBuild = true;
 
   int _artGen = 0;
-  int _titleGen = 0;
 
   @override
   void initState() {
@@ -147,14 +145,6 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
         .animate(CurvedAnimation(
             parent: _titleChangeCtrl, curve: Curves.easeOutCubic));
     _titleChangeCtrl.value = 1.0;
-
-    _artworkCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 480),
-    );
-    _artworkAnim = Tween<double>(begin: 0.94, end: 1.0)
-        .animate(CurvedAnimation(parent: _artworkCtrl, curve: Curves.easeOutCubic));
-    _artworkCtrl.value = 1.0;
 
     _playBtnCtrl = AnimationController(
       vsync: this,
@@ -198,7 +188,6 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     WidgetsBinding.instance.removeObserver(this);
     _staggerCtrl.dispose();
     _titleChangeCtrl.dispose();
-    _artworkCtrl.dispose();
     _playBtnCtrl.dispose();
     _bgColorCtrl.dispose();
     _immersiveCtrl.dispose();
@@ -508,13 +497,9 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
 
   void _triggerArtworkAnimation() {
     if (mounted) {
-      _artworkCtrl.forward(from: 0.0);
-    }
-    if (mounted) {
-      final gen = ++_titleGen;
-      _titleChangeCtrl.reverse(from: 1.0).then((_) {
-        if (mounted && gen == _titleGen) _titleChangeCtrl.forward();
-      });
+      // Fade the new title in only. Reversing first made the new text
+      // show, vanish and reappear.
+      _titleChangeCtrl.forward(from: 0.3);
     }
   }
 
@@ -814,7 +799,6 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
               h: h,
               w: w,
               bgLuma: _currentBg2.computeLuminance(),
-              artworkAnim: _artworkAnim,
               immersiveOpen: _immersiveLyricsOpen,
               immersiveCtrl: _immersiveCtrl,
               immersiveDragY: _immersiveDragY,
@@ -1109,12 +1093,11 @@ class TopBarWithCastBanner extends StatelessWidget {
   }
 }
 
-class _Artwork extends StatefulWidget {
+class _Artwork extends StatelessWidget {
   final Song song;
   final PlayerProvider player;
   final double hPad, h, w;
   final double bgLuma;
-  final Animation<double> artworkAnim;
   final bool immersiveOpen;
   final AnimationController immersiveCtrl;
   final double immersiveDragY;
@@ -1132,7 +1115,6 @@ class _Artwork extends StatefulWidget {
     required this.h,
     required this.w,
     required this.bgLuma,
-    required this.artworkAnim,
     required this.immersiveOpen,
     required this.immersiveCtrl,
     required this.immersiveDragY,
@@ -1147,133 +1129,55 @@ class _Artwork extends StatefulWidget {
     required this.bg4,
   });
 
-  @override
-  State<_Artwork> createState() => _ArtworkState();
-}
-
-class _ArtworkState extends State<_Artwork> with SingleTickerProviderStateMixin {
-  double _dragDx = 0;
-  bool _dragging = false;
-
-  late final AnimationController _snapBackCtrl = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 150),
-  );
-  Animation<double>? _snapBackAnim;
-
-  @override
-  void dispose() {
-    _snapBackCtrl.dispose();
-    super.dispose();
-  }
-
-  double _thresholdFor(double sensitivity) {
-    final t = sensitivity.clamp(0.0, 100.0) / 100.0;
-    return 220.0 - (150.0 * t);
-  }
-
-  void _animateSnapBack() {
-    _snapBackCtrl.stop();
-    final start = _dragDx;
-    if (start == 0) {
-      setState(() => _dragging = false);
-      return;
-    }
-    _snapBackAnim = Tween<double>(begin: start, end: 0).animate(
-      CurvedAnimation(parent: _snapBackCtrl, curve: Curves.easeOutCubic),
-    )..addListener(() {
-        if (!mounted) return;
-        setState(() => _dragDx = _snapBackAnim!.value);
-      });
-    _dragging = false;
-    _snapBackCtrl.forward(from: 0.0);
-  }
-
-  void _handleDragEnd() {
-    final sensitivity = AudioPrefs.swipeSensitivity;
-    final threshold = _thresholdFor(sensitivity);
-    if (_dragDx <= -threshold) {
-      AurumHaptics.medium();
-      widget.player.skipNext().then((allowed) {
-        if (!allowed && mounted) {
-          PremiumGate.show(
-            context,
-            feature: AppLocalizations.of(context)!.fpUnlimitedSkipsFeature,
-            description: AppLocalizations.of(context)!.fpUnlimitedSkipsSignIn,
-            requiresLoginOnly: true,
-          );
-        }
-      });
-    } else if (_dragDx >= threshold) {
-      AurumHaptics.medium();
-      widget.player.skipPrev();
-    }
-    _animateSnapBack();
+  void _showSkipGate(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    PremiumGate.show(
+      context,
+      feature: l10n.fpUnlimitedSkipsFeature,
+      description: l10n.fpUnlimitedSkipsSignIn,
+      requiresLoginOnly: true,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     const artworkVisualPad = 18.0;
-    final maxArtSize =
-        (widget.w - artworkVisualPad * 2).clamp(0.0, widget.h * 0.46);
-    final bgIsLight = widget.bgLuma >= 0.5;
+    final maxArtSize = (w - artworkVisualPad * 2).clamp(0.0, h * 0.46);
+    final bgIsLight = bgLuma >= 0.5;
     return ValueListenableBuilder<bool>(
       valueListenable: AudioPrefs.swipeToChangeNotifier,
       builder: (context, swipeEnabled, _) {
-        return GestureDetector(
-          behavior: HitTestBehavior.translucent,
-          onHorizontalDragStart: swipeEnabled
-              ? (_) {
-                  _snapBackCtrl.stop();
-                  setState(() => _dragging = true);
-                }
-              : null,
-          onHorizontalDragUpdate: swipeEnabled
-              ? (d) => setState(() => _dragDx += d.delta.dx)
-              : null,
-          onHorizontalDragEnd: swipeEnabled ? (_) => _handleDragEnd() : null,
-          onHorizontalDragCancel: swipeEnabled ? _animateSnapBack : null,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: artworkVisualPad),
-            child: Center(
-              child: SizedBox(
-                width: maxArtSize,
-                height: maxArtSize,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    _ArtworkVisual(
-                      dragDx: _dragDx,
-                      dragging: _dragging,
-                      artworkAnim: widget.artworkAnim,
-                      song: widget.song,
-                      player: widget.player,
-                      bgIsLight: bgIsLight,
-                      maxArtSize: maxArtSize,
-                    ),
-                    if (widget.immersiveOpen || widget.immersiveCtrl.value > 0)
-                      RepaintBoundary(
-                        child: _ImmersiveLyricsOverlay(
-                          controller: widget.immersiveCtrl,
-                          song: widget.song,
-                          bg1: widget.bg1,
-                          bg2: widget.bg2,
-                          bg3: widget.bg3,
-                          bg4: widget.bg4,
-                          dragY: widget.immersiveDragY,
-                          isDragging: widget.immersiveDragging,
-                          maxArtSize: maxArtSize,
-                          onClose: widget.onCloseImmersive,
-                          onDragStart: widget.onImmersiveDragStart,
-                          onDragUpdate: widget.onImmersiveDragUpdate,
-                          onDragEnd: widget.onImmersiveDragEnd,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
+        return SwipeableArtwork(
+          player: player,
+          song: song,
+          side: maxArtSize,
+          enabled: swipeEnabled,
+          onSkipBlocked: () => _showSkipGate(context),
+          cardBuilder: (_, cardSong) => _ArtworkVisual(
+            song: cardSong,
+            player: player,
+            bgIsLight: bgIsLight,
+            maxArtSize: maxArtSize,
           ),
+          overlay: (immersiveOpen || immersiveCtrl.value > 0)
+              ? RepaintBoundary(
+                  child: _ImmersiveLyricsOverlay(
+                    controller: immersiveCtrl,
+                    song: song,
+                    bg1: bg1,
+                    bg2: bg2,
+                    bg3: bg3,
+                    bg4: bg4,
+                    dragY: immersiveDragY,
+                    isDragging: immersiveDragging,
+                    maxArtSize: maxArtSize,
+                    onClose: onCloseImmersive,
+                    onDragStart: onImmersiveDragStart,
+                    onDragUpdate: onImmersiveDragUpdate,
+                    onDragEnd: onImmersiveDragEnd,
+                  ),
+                )
+              : null,
         );
       },
     );
@@ -1281,18 +1185,12 @@ class _ArtworkState extends State<_Artwork> with SingleTickerProviderStateMixin 
 }
 
 class _ArtworkVisual extends StatelessWidget {
-  final double dragDx;
-  final bool dragging;
-  final Animation<double> artworkAnim;
-  final Song song;
+  final Song? song;
   final PlayerProvider player;
   final bool bgIsLight;
   final double maxArtSize;
 
   const _ArtworkVisual({
-    required this.dragDx,
-    required this.dragging,
-    required this.artworkAnim,
     required this.song,
     required this.player,
     required this.bgIsLight,
@@ -1301,62 +1199,47 @@ class _ArtworkVisual extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Transform.translate(
-      offset: Offset(dragDx * 0.3, 0),
-      child: Transform.scale(
-        scale: dragging ? (1.0 - (dragDx.abs() / 800).clamp(0.0, 0.08)) : 1.0,
-        child: AnimatedBuilder(
-          animation: artworkAnim,
-          builder: (_, child) => Transform.scale(
-            scale: artworkAnim.value,
-            child: child,
+    return ValueListenableBuilder<String>(
+      valueListenable: AudioPrefs.artworkShapeNotifier,
+      builder: (context, shape, _) {
+        final radius = shape == 'Circle'
+            ? maxArtSize / 2
+            : shape == 'Square'
+                ? 4.0
+                : 20.0;
+        return AnimatedContainer(
+          duration: const Duration(milliseconds: 500),
+          curve: Curves.easeOutCubic,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(radius),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withAlpha(bgIsLight
+                    ? (player.isPlaying ? 55 : 34)
+                    : (player.isPlaying ? 150 : 100)),
+                blurRadius: bgIsLight
+                    ? (player.isPlaying ? 40 : 24)
+                    : (player.isPlaying ? 70 : 44),
+                offset: const Offset(0, 16),
+              ),
+              BoxShadow(
+                color: Colors.black.withAlpha(bgIsLight ? 24 : 70),
+                blurRadius: bgIsLight ? 12 : 20,
+                offset: const Offset(0, 4),
+              ),
+            ],
           ),
-          child: ValueListenableBuilder<String>(
-            valueListenable: AudioPrefs.artworkShapeNotifier,
-            builder: (context, shape, _) {
-              final radius = shape == 'Circle'
-                  ? maxArtSize / 2
-                  : shape == 'Square'
-                      ? 4.0
-                      : 20.0;
-              return RepaintBoundary(
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 500),
-                  curve: Curves.easeOutCubic,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(radius),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withAlpha(bgIsLight
-                            ? (player.isPlaying ? 55 : 34)
-                            : (player.isPlaying ? 150 : 100)),
-                        blurRadius: bgIsLight
-                            ? (player.isPlaying ? 40 : 24)
-                            : (player.isPlaying ? 70 : 44),
-                        offset: const Offset(0, 16),
-                      ),
-                      BoxShadow(
-                        color: Colors.black.withAlpha(bgIsLight ? 24 : 70),
-                        blurRadius: bgIsLight ? 12 : 20,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(radius),
-                    child: AurumArtwork(
-                      url: AurumArtwork.upgradeForFullPlayer(song.artworkUrl),
-                      size: double.infinity,
-                      borderRadius: radius,
-                      suppressWhiteShimmer: true,
-                    ),
-                  ),
-                ),
-              );
-            },
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(radius),
+            child: AurumArtwork(
+              url: AurumArtwork.upgradeForFullPlayer(song?.artworkUrl ?? ''),
+              size: maxArtSize,
+              borderRadius: radius,
+              suppressWhiteShimmer: true,
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

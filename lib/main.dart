@@ -702,6 +702,14 @@ Future<void> _restoreAudioEffects() async {
     if (premium) {
       await _audioEngine.applyPremiumSound(true);
     }
+    final speed = p.getDouble('playback_speed') ?? 1.0;
+    if (speed != 1.0) {
+      await _audioEngine.setSpeed(speed);
+    }
+    final crossfade = p.getDouble('crossfade_duration') ?? 0.0;
+    if (crossfade > 0) {
+      await _audioEngine.setCrossfadeSeconds(crossfade);
+    }
   } catch (_) {
   }
 }

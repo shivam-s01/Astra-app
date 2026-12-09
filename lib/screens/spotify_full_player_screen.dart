@@ -18,6 +18,8 @@ import '../models/song.dart';
 import '../models/artist.dart' show ArtistSource;
 import '../models/lyrics.dart' show LyricsResult, LyricLine;
 import '../widgets/aurum_artwork.dart';
+import '../widgets/swipeable_artwork.dart';
+import '../services/audio_prefs.dart';
 import '../widgets/aurum_snack.dart';
 import '../utils/artwork_palette_cache.dart';
 import '../utils/route_drag_dismiss.dart';
@@ -700,20 +702,14 @@ class _PlayerPage extends StatelessWidget {
                   .clamp(0.0, 4000.0)
                   .toDouble();
               return Center(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onHorizontalDragEnd: (d) {
-                    final v = d.primaryVelocity ?? 0;
-                    if (v < -350) {
-                      AurumHaptics.light();
-                      player.skipNext();
-                    } else if (v > 350) {
-                      AurumHaptics.light();
-                      player.skipPrev();
-                    }
-                  },
-                  child: RepaintBoundary(
-                    child: DecoratedBox(
+                child: ValueListenableBuilder<bool>(
+                  valueListenable: AudioPrefs.swipeToChangeNotifier,
+                  builder: (context, swipeEnabled, _) => SwipeableArtwork(
+                    player: player,
+                    song: song,
+                    side: side,
+                    enabled: swipeEnabled,
+                    cardBuilder: (_, cardSong) => DecoratedBox(
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(10),
                         boxShadow: const [
@@ -725,7 +721,8 @@ class _PlayerPage extends StatelessWidget {
                         ],
                       ),
                       child: AurumArtwork(
-                        url: AurumArtwork.upgradeForFullPlayer(song.artworkUrl),
+                        url: AurumArtwork.upgradeForFullPlayer(
+                            cardSong?.artworkUrl ?? ''),
                         size: side,
                         borderRadius: 10,
                       ),
