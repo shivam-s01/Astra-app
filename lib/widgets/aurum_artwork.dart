@@ -64,6 +64,24 @@ class AurumArtwork extends StatelessWidget {
     return url;
   }
 
+  /// Warms Flutter's in-memory image cache with exactly the provider (same
+  /// url, same decode size) that [build] will use, so a card that slides in
+  /// later shows its picture on the very first frame instead of a
+  /// placeholder + fade-in.
+  static void precache(BuildContext context, String url, double size) {
+    if (url.isEmpty || url.startsWith('content://')) return;
+    final int? cw = (size.isFinite && size > 0) ? (size * 2).toInt() : null;
+    final ImageProvider base;
+    if (url.startsWith('/') || url.startsWith('file://')) {
+      base = FileImage(
+          File(url.startsWith('file://') ? url.replaceFirst('file://', '') : url));
+    } else {
+      base = CachedNetworkImageProvider(url, cacheManager: AurumImageCache());
+    }
+    final provider = ResizeImage.resizeIfNeeded(cw, null, base);
+    precacheImage(provider, context, onError: (_, __) {});
+  }
+
   int? _cacheSizeFor(BuildContext context) {
     if (!size.isFinite) {
       if (isBlurredBackground) return 220;

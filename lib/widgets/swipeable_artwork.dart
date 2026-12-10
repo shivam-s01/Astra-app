@@ -14,6 +14,8 @@ import 'package:flutter/physics.dart';
 import '../models/song.dart';
 import '../providers/player_provider.dart';
 import '../services/audio_prefs.dart';
+import '../utils/artwork_palette_cache.dart';
+import 'aurum_artwork.dart';
 import '../utils/aurum_haptics.dart';
 import '../utils/aurum_motion.dart';
 
@@ -52,7 +54,7 @@ class _SwipeableArtworkState extends State<SwipeableArtwork>
   static const double _edgeResistance = 0.25;
   static final SpringDescription _spring = SpringDescription.withDampingRatio(
     mass: 1,
-    stiffness: 520,
+    stiffness: 700,
     ratio: 1,
   );
 
@@ -74,12 +76,15 @@ class _SwipeableArtworkState extends State<SwipeableArtwork>
   int _pendingDir = 0;
   double _velocity = 0;
   Timer? _pendingTimer;
+  Timer? _warmTimer;
+  final Set<String> _preloaded = <String>{};
 
   @override
   void initState() {
     super.initState();
     _readNeighbours();
     widget.player.addListener(_onPlayer);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _preloadAround());
   }
 
   @override
@@ -96,6 +101,7 @@ class _SwipeableArtworkState extends State<SwipeableArtwork>
   void dispose() {
     widget.player.removeListener(_onPlayer);
     _pendingTimer?.cancel();
+    _warmTimer?.cancel();
     _offset.dispose();
     super.dispose();
   }
@@ -158,6 +164,38 @@ class _SwipeableArtworkState extends State<SwipeableArtwork>
       _velocity = 0;
     }
     setState(() {});
+    if (songChanged || oldNext?.id != _next?.id || oldPrev?.id != _prev?.id) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _preloadAround());
+    }
+  }
+
+  /// Decode the artwork of the songs 1-2 steps away *before* the finger gets
+  /// there, so every card that slides in is already painted (no shimmer /
+  /// fade-in popping while swiping fast). Palettes for the direct neighbours
+  /// are warmed a moment after things settle so the background tint changes
+  /// instantly too, without competing with the swipe animation.
+  void _preloadAround() {
+    if (!mounted) return;
+    final p = widget.player;
+    final q = p.queue;
+    final i = p.currentIndex;
+    if (p.shuffle || i < 0 || i >= q.length) return;
+    if (_preloaded.length > 48) _preloaded.clear();
+    for (final j in <int>[i + 1, i - 1, i + 2, i - 2]) {
+      if (j < 0 || j >= q.length) continue;
+      final url = AurumArtwork.upgradeForFullPlayer(q[j].artworkUrl);
+      if (url.isEmpty || !_preloaded.add(url)) continue;
+      AurumArtwork.precache(context, url, widget.side);
+    }
+    _warmTimer?.cancel();
+    _warmTimer = Timer(const Duration(milliseconds: 250), () {
+      if (!mounted) return;
+      for (final j in <int>[i + 1, i - 1]) {
+        if (j < 0 || j >= q.length) continue;
+        ArtworkPaletteCache.warm(
+            AurumArtwork.upgradeForFullPlayer(q[j].artworkUrl));
+      }
+    });
   }
 
   void _settle(double target, [double velocity = 0]) {

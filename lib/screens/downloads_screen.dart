@@ -518,9 +518,14 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
       bottomNavigationBar: const MiniPlayerSlot(),
       body: Stack(
         children: [
+          // Pull-down bounce moves the header away from the top edge; this
+          // paints the header's own top colour in the gap so no black band
+          // shows (it grows exactly as far as the content is pulled).
+          _OverscrollFill(controller: _scroll),
           CustomScrollView(
             controller: _scroll,
-            physics: const BouncingScrollPhysics(),
+            physics: const BouncingScrollPhysics(
+                parent: AlwaysScrollableScrollPhysics()),
             cacheExtent: 800,
             slivers: [
               SliverToBoxAdapter(
@@ -607,6 +612,51 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
             child: _TopBar(t: _barT, title: l10n.settingsDownloads),
           ),
         ],
+      ),
+    );
+  }
+}
+
+// ═════════════════════════════════════════════════════════════════
+//  Overscroll fill — keeps the header gradient colour above the content
+//  while the list is pulled down (iOS-style bounce)
+// ═════════════════════════════════════════════════════════════════
+
+class _OverscrollFill extends StatelessWidget {
+  final ScrollController controller;
+  const _OverscrollFill({required this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = AurumTheme.accentOf(context);
+    final bg = AurumTheme.bgOf(context);
+    final isLight = Theme.of(context).brightness == Brightness.light;
+    // Must match the first colour of the _DownloadsHeader gradient.
+    final tint = Color.alphaBlend(
+        accent.withValues(alpha: isLight ? 0.30 : 0.52), bg);
+    return Positioned(
+      top: 0,
+      left: 0,
+      right: 0,
+      child: IgnorePointer(
+        child: AnimatedBuilder(
+          animation: controller,
+          builder: (_, __) {
+            double pulled = 0;
+            if (controller.hasClients && controller.positions.length == 1) {
+              final off = controller.position.pixels;
+              if (off < 0) pulled = -off;
+            }
+            // +2 so the fill tucks under the header: no hairline seam.
+            return ColoredBox(
+              color: tint,
+              child: SizedBox(
+                width: double.infinity,
+                height: pulled > 0 ? pulled + 2 : 0,
+              ),
+            );
+          },
+        ),
       ),
     );
   }

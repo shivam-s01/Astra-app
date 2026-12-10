@@ -725,6 +725,7 @@ class _PlayerPage extends StatelessWidget {
                             cardSong?.artworkUrl ?? ''),
                         size: side,
                         borderRadius: 10,
+                        fadeIn: false,
                       ),
                     ),
                   ),
@@ -757,7 +758,16 @@ class _TitleRow extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: Column(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 180),
+              switchInCurve: Curves.easeOut,
+              switchOutCurve: Curves.easeIn,
+              layoutBuilder: (current, previous) => Stack(
+                alignment: Alignment.centerLeft,
+                children: [...previous, if (current != null) current],
+              ),
+              child: Column(
+              key: ValueKey(song.id),
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
@@ -783,6 +793,7 @@ class _TitleRow extends StatelessWidget {
                   ),
                 ),
               ],
+            ),
             ),
           ),
           const SizedBox(width: 8),
@@ -1021,11 +1032,23 @@ class _LyricsPreviewCardState extends State<_LyricsPreviewCard> {
   void initState() {
     super.initState();
     _tr.addListener(_onTr);
-    _load();
+    _loadDebounced();
+  }
+
+  Timer? _loadTimer;
+
+  /// Lyrics are far below the artwork; don't hit the network / rebuild
+  /// while the user is still swiping through songs.
+  void _loadDebounced() {
+    _loadTimer?.cancel();
+    _loadTimer = Timer(const Duration(milliseconds: 400), () {
+      if (mounted) _load();
+    });
   }
 
   @override
   void dispose() {
+    _loadTimer?.cancel();
     _tr.removeListener(_onTr);
     _tr.dispose();
     super.dispose();
@@ -1076,9 +1099,7 @@ class _LyricsPreviewCardState extends State<_LyricsPreviewCard> {
       _loading = true;
       _result = null;
       _loadedForSongId = song.id;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _load();
-      });
+      _loadDebounced();
     }
 
     final result = _result;
