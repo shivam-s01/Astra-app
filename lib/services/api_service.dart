@@ -1818,15 +1818,32 @@ class ApiService {
 
     final ytResults = await earlySearchYtFuture;
     final ytRawTitlesAccepted = <String>[];
-    for (final song in ytResults) {
+    final ytFallback = <Song>[];
+    var topBaseScore = 0.0;
+    for (var rank = 0; rank < ytResults.length; rank++) {
+      final song = ytResults[rank];
       if (!RecommendationEngine.isSearchQuality(song)) continue;
 
       if (RecommendationEngine.isNonMusicContent(song)) continue;
-      final score = _scoreSearchResult(song, q, wantsVariant);
-      if (score < minRelevanceScore) continue;
+      final base = _scoreSearchResult(song, q, wantsVariant);
+      if (base < minRelevanceScore) {
+        if (ytFallback.length < 30) ytFallback.add(song);
+        continue;
+      }
       if (_isDupOfAny(song.title, ytRawTitlesAccepted)) continue;
       ytRawTitlesAccepted.add(song.title);
-      ytScored.add(_ScoredSong(song, score));
+      if (base > topBaseScore) topBaseScore = base;
+      ytScored.add(_ScoredSong(song, base + _rankPrior(rank)));
+    }
+    // Typos / transliteration: YouTube understood the query but our text
+    // matcher did not. Trust YouTube's order instead of showing "no results".
+    if (ytScored.isEmpty && ytFallback.isNotEmpty) {
+      for (var i = 0; i < ytFallback.length; i++) {
+        final s = ytFallback[i];
+        if (_isDupOfAny(s.title, ytRawTitlesAccepted)) continue;
+        ytRawTitlesAccepted.add(s.title);
+        ytScored.add(_ScoredSong(s, 30.0 - i * 0.5));
+      }
     }
 
     {
@@ -1849,7 +1866,7 @@ class ApiService {
 
     final results = List<Song>.from(directResults);
 
-    final topMatchScore = directScores.isNotEmpty ? directScores.first : 0.0;
+    final topMatchScore = directScores.isNotEmpty ? topBaseScore : 0.0;
     if (directResults.isNotEmpty && directResults.length < 45 && topMatchScore >= 60) {
       final topMatch = directResults.first;
       final directIds    = <String>{for (final s in directResults) s.id};
@@ -1916,22 +1933,31 @@ class ApiService {
 
     final qNorm      = _normalise(query);
     final titleNorm  = _normalise(song.title);
+    final cleanTitle = song.title.replaceAll(_bracketNoise, ' ');
+    final titleClean = _normalise(cleanTitle.trim().isEmpty ? song.title : cleanTitle);
     final artistNorm = _normalise(song.artist);
     final qNormSp      = _normalizeForMatch(query);
     final titleNormSp  = _normalizeForMatch(song.title);
     final artistNormSp = _normalizeForMatch(song.artist);
 
-    if (titleNorm == qNorm)                score += 100;
-    else if (artistNorm == qNorm)          score += 80;
-    else if (titleNorm.startsWith(qNorm))  {
-      score += 60;
-
-      final extraChars = titleNorm.length - qNorm.length;
-      score += (8 - extraChars.clamp(0, 8)).toDouble();
+    if (qNorm.isNotEmpty) {
+      if (titleNorm == qNorm || titleClean == qNorm) {
+        score += 100;
+      } else if (artistNorm == qNorm) {
+        score += 80;
+      } else if (titleClean.startsWith(qNorm) || titleNorm.startsWith(qNorm)) {
+        score += 60;
+        final base = titleClean.startsWith(qNorm) ? titleClean : titleNorm;
+        final extraChars = base.length - qNorm.length;
+        score += (8 - extraChars.clamp(0, 8)).toDouble();
+      } else if (artistNorm.startsWith(qNorm)) {
+        score += 40;
+      } else if (titleNorm.contains(qNorm)) {
+        score += 20;
+      } else if (artistNorm.contains(qNorm)) {
+        score += 10;
+      }
     }
-    else if (artistNorm.startsWith(qNorm)) score += 40;
-    else if (titleNorm.contains(qNorm))    score += 20;
-    else if (artistNorm.contains(qNorm))   score += 10;
 
     final queryWords = qNormSp.split(' ').where((w) => w.length > 2).toList();
     final queryWordSet = queryWords.toSet();
@@ -2190,15 +2216,28 @@ class ApiService {
 
     final ytScoredQuick = <_ScoredSong>[];
     final ytRawTitlesAcceptedQuick = <String>[];
-    for (final ys in ytQuickResults) {
+    final quickFallback = <Song>[];
+    for (var rank = 0; rank < ytQuickResults.length; rank++) {
+      final ys = ytQuickResults[rank];
       if (!RecommendationEngine.isSearchQuality(ys)) continue;
       if (RecommendationEngine.isLowQualityUpload(ys.title)) continue;
       if (RecommendationEngine.isNonMusicContent(ys)) continue;
-      final score = _scoreSearchResult(ys, q, wantsVariant);
-      if (score < minLiveRelevanceScore) continue;
+      final base = _scoreSearchResult(ys, q, wantsVariant);
+      if (base < minLiveRelevanceScore) {
+        if (quickFallback.length < 20) quickFallback.add(ys);
+        continue;
+      }
       if (_isDupOfAny(ys.title, ytRawTitlesAcceptedQuick)) continue;
       ytRawTitlesAcceptedQuick.add(ys.title);
-      ytScoredQuick.add(_ScoredSong(ys, score));
+      ytScoredQuick.add(_ScoredSong(ys, base + _rankPrior(rank)));
+    }
+    if (ytScoredQuick.isEmpty && quickFallback.isNotEmpty) {
+      for (var i = 0; i < quickFallback.length; i++) {
+        final s = quickFallback[i];
+        if (_isDupOfAny(s.title, ytRawTitlesAcceptedQuick)) continue;
+        ytRawTitlesAcceptedQuick.add(s.title);
+        ytScoredQuick.add(_ScoredSong(s, 30.0 - i * 0.5));
+      }
     }
     ytScoredQuick.sort((a, b) => b.score.compareTo(a.score));
 
@@ -2209,11 +2248,23 @@ class ApiService {
     return quickResult;
   }
 
+  /// Light cleanup only. _cleanText strips "lyrics"/"official" etc., which is
+  /// right for song titles but would mangle what the user is typing.
+  static String _suggestClean(String s) => s
+      .replaceAll('&amp;', '&')
+      .replaceAll('&quot;', '"')
+      .replaceAll('&#039;', "'")
+      .replaceAll('&#39;', "'")
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+
   static Future<List<String>> suggest(String query) {
+    final q = query.trim();
+    if (q.isEmpty) return Future.value(const <String>[]);
     return _memoList<String>(
-      'sug:${_normalise(query)}',
+      'sug:${_suggestCacheKey(q)}',
       const Duration(minutes: 30),
-      () => _suggestUncached(query),
+      () => _suggestUncached(q),
     );
   }
 
@@ -2221,42 +2272,49 @@ class ApiService {
     final q = query.trim();
     if (q.isEmpty) return const [];
 
-    List<String> results = await _suggestYtMusic(q);
+    // Direct YouTube autocomplete first (same source YouTube/YT Music use),
+    // worker + Saavn only as backups. _hedged starts the next source early if
+    // the previous one fails or is slow, so a dead worker never blocks typing.
+    final results = await _hedged<String>([
+      () => _suggestYtDirect(q),
+      () => _suggestYtMusic(q),
+      () => _suggestSaavn(q),
+    ], stagger: const Duration(milliseconds: 600))
+        .timeout(const Duration(seconds: 4), onTimeout: () => <String>[])
+        .catchError((_) => <String>[]);
 
-    if (results.isEmpty) {
-      results = await _suggestSaavn(q).catchError((_) => const <String>[]);
+    // Keep the provider's own order (it already ranks like YouTube does) and
+    // do NOT drop entries that don't textually match: autocorrect suggestions
+    // such as "arijit singh" for "arjt singh" must survive.
+    final seen = <String>{};
+    final out = <String>[];
+    final qKey = _suggestCacheKey(q);
+    for (final s in results) {
+      final t = s.trim();
+      if (t.isEmpty) continue;
+      final k = _suggestCacheKey(t);
+      if (k == qKey && out.isNotEmpty) continue;
+      if (!seen.add(k)) continue;
+      out.add(t);
+      if (out.length >= 10) break;
     }
+    return out;
+  }
 
-    final deduped = results.toSet().toList();
-    if (deduped.isEmpty) return deduped;
-
-    final qNorm = _normalise(q);
-    final qNormSp = _normalizeForMatch(q);
-    final scored = results.map((s) {
-      final sNorm = _normalise(s);
-      final sNormSp = _normalizeForMatch(s);
-      double score = 0;
-      if (sNorm == qNorm) {
-        score = 100;
-      } else if (sNorm.startsWith(qNorm)) {
-        score = 60;
-      } else if (sNorm.contains(qNorm)) {
-        score = 30;
-      } else {
-        final words = qNormSp.split(' ').where((w) => w.length > 2);
-        var matched = 0;
-        var total = 0;
-        for (final w in words) {
-          total++;
-          if (sNormSp.contains(w) || _fuzzyWordMatch(w, sNormSp)) matched++;
-        }
-        score = total == 0 ? 0 : (matched / total) * 25;
-      }
-      return MapEntry(s, score);
-    }).where((e) => e.value > 0).toList();
-
-    scored.sort((a, b) => b.value.compareTo(a.value));
-    return scored.map((e) => e.key).take(10).toList();
+  static bool _suggestLooksRelevant(String candidate, String query) {
+    final cNorm = _normalise(candidate);
+    final qNorm = _normalise(query);
+    if (qNorm.isEmpty) return true;
+    if (cNorm.contains(qNorm)) return true;
+    final cSp = _normalizeForMatch(candidate);
+    final words = _normalizeForMatch(query).split(' ').where((w) => w.length > 2);
+    var total = 0;
+    var matched = 0;
+    for (final w in words) {
+      total++;
+      if (cSp.contains(w) || _fuzzyWordMatch(w, cSp)) matched++;
+    }
+    return total == 0 || matched / total >= 0.5;
   }
 
   static Future<List<String>> _suggestSaavn(String query) async {
@@ -2267,23 +2325,43 @@ class ApiService {
         );
         final res = await _client.get(url).timeout(const Duration(seconds: 3));
         if (res.statusCode == 200) {
-          final data = jsonDecode(res.body);
+          final data = jsonDecode(utf8.decode(res.bodyBytes));
           final results = data is List ? data : (data['data']?['results'] ?? []);
           if (results is List && results.isNotEmpty) {
-            return results
+            final out = results
                 .whereType<Map<String, dynamic>>()
-                .map((j) => _cleanText(
+                .map((j) => _suggestClean(
                       (j['song'] ?? j['name'] ?? j['title'] ?? '').toString()))
                 .where((s) => s.isNotEmpty)
-
                 .where((s) => !s.toLowerCase().startsWith('not '))
-                .take(5)
+                .where((s) => _suggestLooksRelevant(s, query))
+                .take(6)
                 .toList();
+            if (out.isNotEmpty) return out;
           }
         }
       } catch (_) {}
     }
     return [];
+  }
+
+  static Future<List<String>> _suggestYtDirect(String query) async {
+    try {
+      final url = Uri.parse(
+        'https://suggestqueries.google.com/complete/search'
+        '?client=firefox&ds=yt&hl=en&q=${Uri.encodeQueryComponent(query)}',
+      );
+      final res = await _client.get(url).timeout(const Duration(seconds: 2));
+      if (res.statusCode != 200) return const [];
+      final data = jsonDecode(utf8.decode(res.bodyBytes));
+      if (data is List && data.length > 1 && data[1] is List) {
+        return (data[1] as List)
+            .map((e) => _suggestClean(e.toString()))
+            .where((s) => s.isNotEmpty)
+            .toList();
+      }
+    } catch (_) {}
+    return const [];
   }
 
   static Future<List<String>> _suggestYtMusic(String query) async {
@@ -2293,11 +2371,11 @@ class ApiService {
       );
       final res = await _client.get(url).timeout(const Duration(seconds: 3));
       if (res.statusCode == 200) {
-        final data = jsonDecode(res.body);
+        final data = jsonDecode(utf8.decode(res.bodyBytes));
         final results = data?['data']?['results'];
         if (results is List && results.isNotEmpty) {
           return results
-              .map((s) => _cleanText(s.toString()))
+              .map((s) => _suggestClean(s.toString()))
               .where((s) => s.isNotEmpty)
               .toList();
         }
@@ -8729,9 +8807,26 @@ class ApiService {
     return null;
   }
 
+  static final RegExp _nonAlnumUnicode = RegExp(r'[^\p{L}\p{N}]', unicode: true);
+  static final RegExp _bracketNoise = RegExp(r'[\(\[\{][^\)\]\}]*[\)\]\}]');
+
+  /// Unicode-safe key. The old ASCII-only version turned every Hindi/Urdu/other
+  /// script query into '' which made all such queries share one cache entry and
+  /// made `startsWith('')` score +60 for every result.
   static String _normalise(String s) {
-    final clean = s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
-    return clean.substring(0, clean.length.clamp(0, 25));
+    final clean = s.toLowerCase().replaceAll(_nonAlnumUnicode, '');
+    return clean.substring(0, clean.length.clamp(0, 60));
+  }
+
+  static String _suggestCacheKey(String q) =>
+      q.toLowerCase().trim().replaceAll(RegExp(r'\s+'), ' ');
+
+  /// YouTube's own ranking is a strong prior. Added AFTER the relevance gate so
+  /// it never lets an unrelated result through, only orders relevant ones.
+  static double _rankPrior(int rank) {
+    if (rank < 0) return 0;
+    final v = 36.0 - rank * 1.5;
+    return v < 0 ? 0 : v;
   }
 
   static const List<List<String>> _hinglishSubPairs = [

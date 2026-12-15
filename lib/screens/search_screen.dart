@@ -168,6 +168,9 @@ class _SearchScreenState extends State<SearchScreen>
 
   Timer? _debounce;
   Timer? _suggestDebounce;
+  Timer? _typeAheadDebounce;
+  String _lastSubmittedQuery = '';
+  String _liveResultsQuery = '';
 
   static const _prefKey    = 'aurum_search_history';
   static const _maxHistory = 10;
@@ -246,6 +249,7 @@ class _SearchScreenState extends State<SearchScreen>
   void _dismissKeyboard() {
     if (_focusNode.hasFocus) {
       _suggestDebounce?.cancel();
+    _typeAheadDebounce?.cancel();
       _focusNode.unfocus();
     }
   }
@@ -258,6 +262,7 @@ class _SearchScreenState extends State<SearchScreen>
     _focusNode.dispose();
     _debounce?.cancel();
     _suggestDebounce?.cancel();
+    _typeAheadDebounce?.cancel();
     _liveLoaderGraceTimer?.cancel();
     super.dispose();
   }
@@ -292,8 +297,53 @@ class _SearchScreenState extends State<SearchScreen>
     if (mounted) setState(() => _showHistory = false);
   }
 
+  static bool _sameStrings(List<String> a, List<String> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  /// History matches + still-relevant earlier suggestions, shown with zero
+  /// latency on every keystroke while the network suggestions load.
+  List<String> _instantSuggestions(String query) {
+    final ql = query.toLowerCase();
+    final seen = <String>{ql};
+    final out = <String>[];
+    for (final h in _history) {
+      final hl = h.toLowerCase();
+      if (hl.startsWith(ql) && seen.add(hl)) out.add(h);
+      if (out.length >= 3) break;
+    }
+    for (final s in _suggestions) {
+      if (out.length >= 8) break;
+      final sl = s.toLowerCase();
+      if (sl.contains(ql) && seen.add(sl)) out.add(s);
+    }
+    return out;
+  }
+
+  List<String> _mergeSuggestions(String query, List<String> net) {
+    final ql = query.toLowerCase();
+    final seen = <String>{ql};
+    final out = <String>[];
+    for (final h in _history) {
+      final hl = h.toLowerCase();
+      if (hl.startsWith(ql) && seen.add(hl)) out.add(h);
+      if (out.length >= 2) break;
+    }
+    for (final s in net) {
+      if (out.length >= 8) break;
+      if (seen.add(s.toLowerCase())) out.add(s);
+    }
+    return out;
+  }
+
   void _onChanged(String q) {
     _suggestDebounce?.cancel();
+    _typeAheadDebounce?.cancel();
     _liveLoaderGraceTimer?.cancel();
     final query = q.trim();
 
@@ -311,8 +361,35 @@ class _SearchScreenState extends State<SearchScreen>
       return;
     }
 
-    if (_showHistory || !_liveLoading || _showLiveLoader) {
-      setState(() { _showHistory = false; _liveLoading = true; _showLiveLoader = false; });
+    // Typing a NEW query after a finished search used to keep showing the old
+    // results (body key stays 'results'), so suggestions never appeared until
+    // the user pressed search again. Drop the stale results so the live
+    // suggestion panel takes over, like YouTube/Spotify.
+    final staleResults = (_results.isNotEmpty || _loading) && query != _lastSubmittedQuery;
+    if (staleResults) _searchGeneration++;
+    final instant = _instantSuggestions(query);
+    if (staleResults ||
+        _showHistory ||
+        !_liveLoading ||
+        _showLiveLoader ||
+        !_sameStrings(instant, _suggestions)) {
+      setState(() {
+        if (staleResults) {
+          _results = [];
+          _relatedResults = [];
+          _liveResults = [];
+          _resultQueues = [];
+          _relatedQueues = [];
+          _artistResults = [];
+          _albumResults = [];
+          _activeFilter = SearchResultFilter.all;
+          _loading = false;
+        }
+        _showHistory = false;
+        _liveLoading = true;
+        _showLiveLoader = false;
+        _suggestions = instant;
+      });
     }
 
     _liveLoaderGraceTimer = Timer(const Duration(milliseconds: 350), () {
@@ -321,35 +398,61 @@ class _SearchScreenState extends State<SearchScreen>
       if (_liveLoading) setState(() => _showLiveLoader = true);
     });
 
+    // Suggestions are tiny requests: fire them fast (90 ms) and independently
+    // of the heavier song search below.
+    _typeAheadDebounce = Timer(const Duration(milliseconds: 90), () {
+      if (!mounted || _controller.text.trim() != query) return;
+      ApiService.suggest(query).then((net) {
+        if (!mounted || _controller.text.trim() != query) return;
+        if (_results.isNotEmpty) return;
+        final merged = _mergeSuggestions(query, net);
+        final endShortLoad = query.length < 2 && _liveLoading;
+        if (_sameStrings(merged, _suggestions) && !endShortLoad) return;
+        setState(() {
+          _suggestions = merged;
+          if (query.length < 2) {
+            _liveLoading = false;
+            _showLiveLoader = false;
+          }
+        });
+      }).catchError((_) {
+        if (!mounted || _controller.text.trim() != query) return;
+        if (query.length < 2 && _liveLoading) {
+          setState(() { _liveLoading = false; _showLiveLoader = false; });
+        }
+      });
+    });
+
     _suggestDebounce = Timer(const Duration(milliseconds: 300), () async {
       if (!mounted) return;
       if (_controller.text.trim() != query) return;
 
-      ApiService.quickSearch(query).then((songs) {
-        if (!mounted) return;
-        if (_controller.text.trim() != query) return;
-        final playedIds = context.read<RecentlyPlayedProvider>().playedIdSet;
-        final boosted = playedIds.isEmpty
-            ? songs
-            : [
-                ...songs.where((s) => playedIds.contains(s.id)),
-                ...songs.where((s) => !playedIds.contains(s.id)),
-              ];
-        setState(() {
-          _liveResults = boosted;
-          _liveLoading = false;
-          _showLiveLoader = false;
+      // A single character is too vague for a song search (and wasteful on
+      // low-end phones); suggestions above already cover it.
+      if (query.length >= 2) {
+        ApiService.quickSearch(query).then((songs) {
+          if (!mounted) return;
+          if (_controller.text.trim() != query) return;
+          if (_results.isNotEmpty) return;
+          final playedIds = context.read<RecentlyPlayedProvider>().playedIdSet;
+          final boosted = playedIds.isEmpty
+              ? songs
+              : [
+                  ...songs.where((s) => playedIds.contains(s.id)),
+                  ...songs.where((s) => !playedIds.contains(s.id)),
+                ];
+          setState(() {
+            _liveResults = boosted;
+            _liveResultsQuery = query;
+            _liveLoading = false;
+            _showLiveLoader = false;
+          });
+        }).catchError((_) {
+          if (!mounted) return;
+          if (_controller.text.trim() != query) return;
+          setState(() { _liveLoading = false; _showLiveLoader = false; });
         });
-      }).catchError((_) {
-        if (!mounted) return;
-        if (_controller.text.trim() != query) return;
-        setState(() { _liveLoading = false; _showLiveLoader = false; });
-      });
-
-      ApiService.suggest(query).then((suggestions) {
-        if (!mounted || _controller.text.trim() != query) return;
-        setState(() => _suggestions = suggestions);
-      }).catchError((_) {});
+      }
 
       final myLiveGeneration = ++_searchGeneration;
       if (query.length >= 3 && !AudioPrefs.dataSaverActiveNotifier.value) {
@@ -425,6 +528,7 @@ class _SearchScreenState extends State<SearchScreen>
     if (query.isEmpty) return;
     _debounce?.cancel();
     _suggestDebounce?.cancel();
+    _typeAheadDebounce?.cancel();
     _liveLoaderGraceTimer?.cancel();
     AurumHaptics.light();
     _dismissKeyboard();
@@ -442,6 +546,7 @@ class _SearchScreenState extends State<SearchScreen>
       _relatedQueues = [];
     });
     final myGeneration = ++_searchGeneration;
+    _lastSubmittedQuery = query;
     _saveToHistory(query);
     ApiService.searchArtists(query).then((artists) {
       if (!mounted || myGeneration != _searchGeneration) return;
@@ -454,7 +559,10 @@ class _SearchScreenState extends State<SearchScreen>
     final liveYtSnapshot = _liveResults
         .where((s) => s.source == SongSource.youtube)
         .toList();
-    final hasGoodLiveYt = liveYtSnapshot.length >= 5;
+    // Only reuse the live panel's songs if they were fetched for exactly this
+    // query; tapping a suggestion must not show results of the half-typed text.
+    final hasGoodLiveYt = liveYtSnapshot.length >= 5 &&
+        _liveResultsQuery.toLowerCase() == query.toLowerCase();
 
     if (hasGoodLiveYt) {
       setState(() {
@@ -515,9 +623,11 @@ class _SearchScreenState extends State<SearchScreen>
   void _clearSearch() {
     AurumHaptics.light();
     _suggestDebounce?.cancel();
+    _typeAheadDebounce?.cancel();
     _debounce?.cancel();
     _liveLoaderGraceTimer?.cancel();
     _controller.clear();
+    _lastSubmittedQuery = '';
     _searchGeneration++;
     setState(() {
       _results = []; _relatedResults = []; _liveResults = []; _suggestions = [];
@@ -533,10 +643,12 @@ class _SearchScreenState extends State<SearchScreen>
   void _goToLanding() {
     AurumHaptics.light();
     _suggestDebounce?.cancel();
+    _typeAheadDebounce?.cancel();
     _debounce?.cancel();
     _liveLoaderGraceTimer?.cancel();
     _dismissKeyboard();
     _controller.clear();
+    _lastSubmittedQuery = '';
     _searchGeneration++;
     setState(() {
       _results = []; _relatedResults = []; _liveResults = []; _suggestions = [];
@@ -1272,15 +1384,34 @@ class _SearchScreenState extends State<SearchScreen>
   }
 
   Widget _suggestionTile(BuildContext context, String s) {
+    final typed = _controller.text.trim();
+    final isHistory = _history.contains(s);
+    final primary = AurumTheme.textPrimaryOf(context);
+    final muted = AurumTheme.textMutedOf(context);
+    Widget title;
+    if (typed.isNotEmpty &&
+        s.length > typed.length &&
+        s.toLowerCase().startsWith(typed.toLowerCase())) {
+      title = Text.rich(
+        TextSpan(children: [
+          TextSpan(text: s.substring(0, typed.length), style: TextStyle(color: primary, fontSize: 14)),
+          TextSpan(text: s.substring(typed.length), style: TextStyle(color: primary, fontSize: 14, fontWeight: FontWeight.w700)),
+        ]),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      );
+    } else {
+      title = Text(s, style: TextStyle(color: primary, fontSize: 14), maxLines: 1, overflow: TextOverflow.ellipsis);
+    }
     return ListTile(
       key: ValueKey('sugg_$s'),
-      leading: Icon(Icons.search_rounded, color: AurumTheme.textMutedOf(context), size: 18),
-      title: Text(s, style: TextStyle(color: AurumTheme.textPrimaryOf(context), fontSize: 14), maxLines: 1, overflow: TextOverflow.ellipsis),
+      leading: Icon(isHistory ? Icons.history_rounded : Icons.search_rounded, color: muted, size: 18),
+      title: title,
       trailing: AurumPressable(
         scaleAmount: 0.80,
         haptic: false,
         onTap: () { AurumHaptics.light(); _controller.text = s; _controller.selection = TextSelection.fromPosition(TextPosition(offset: s.length)); _onChanged(s); },
-        child: Padding(padding: const EdgeInsets.all(8), child: Icon(Icons.north_west_rounded, color: AurumTheme.textMutedOf(context), size: 16)),
+        child: Padding(padding: const EdgeInsets.all(8), child: Icon(Icons.north_west_rounded, color: muted, size: 16)),
       ),
       dense: true,
       visualDensity: const VisualDensity(vertical: -2),
