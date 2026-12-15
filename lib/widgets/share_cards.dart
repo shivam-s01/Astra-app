@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import '../models/song.dart';
@@ -10,7 +11,7 @@ const double kShareCardW = 360;
 const double kShareCardH = 450;
 const String _font = 'Roboto';
 
-enum ShareCardStyle { solid, dark, lyrics }
+enum ShareCardStyle { solid, dark, vinyl, cover, lyrics }
 
 class ShareCardData {
   final Song song;
@@ -34,6 +35,8 @@ Widget buildShareCard(ShareCardStyle style, ShareCardData d) {
           child: switch (style) {
             ShareCardStyle.solid => _SolidCard(d),
             ShareCardStyle.dark => _DarkCard(d),
+            ShareCardStyle.vinyl => _VinylCard(d),
+            ShareCardStyle.cover => _CoverCard(d),
             ShareCardStyle.lyrics => _LyricsCard(d),
           },
         ),
@@ -42,11 +45,17 @@ Widget buildShareCard(ShareCardStyle style, ShareCardData d) {
   );
 }
 
-/// Vivid but readable colour from the artwork, like Spotify's share cards.
+/// Deep, muted colour taken from the artwork. Never neon: saturation and
+/// lightness are kept in a narrow, rich band.
 Color solidColorFor(ArtworkPalette p) {
   final hsl = HSLColor.fromColor(p.vibrant);
-  final sat = hsl.saturation < 0.12 ? hsl.saturation : hsl.saturation.clamp(0.30, 0.62).toDouble();
-  return hsl.withSaturation(sat).withLightness(hsl.lightness.clamp(0.26, 0.50).toDouble()).toColor();
+  final sat = hsl.saturation < 0.12
+      ? hsl.saturation
+      : hsl.saturation.clamp(0.28, 0.52).toDouble();
+  return hsl
+      .withSaturation(sat)
+      .withLightness(hsl.lightness.clamp(0.24, 0.40).toDouble())
+      .toColor();
 }
 
 Color onColorFor(Color bg) {
@@ -59,22 +68,26 @@ Color onColorFor(Color bg) {
   return ratio(bg, Colors.white) >= ratio(bg, dark) ? Colors.white : dark;
 }
 
+Color _tint(Color c, double t) => Color.lerp(c, Colors.white, t)!;
+Color _shade(Color c, double t) => Color.lerp(c, Colors.black, t)!;
+
 TextStyle _title(Color c, double size) => TextStyle(
       fontFamily: _font,
       color: c,
       fontSize: size,
-      fontWeight: FontWeight.w800,
-      height: 1.16,
-      letterSpacing: -0.7,
+      fontWeight: FontWeight.w700,
+      height: 1.14,
+      letterSpacing: -size * 0.025,
       decoration: TextDecoration.none,
     );
 
-TextStyle _sub(Color c, double size, {FontWeight w = FontWeight.w600}) => TextStyle(
+TextStyle _artist(Color c, double size) => TextStyle(
       fontFamily: _font,
-      color: c,
+      color: c.withAlpha(180),
       fontSize: size,
-      fontWeight: w,
+      fontWeight: FontWeight.w400,
       height: 1.25,
+      letterSpacing: 0.15,
       decoration: TextDecoration.none,
     );
 
@@ -110,6 +123,104 @@ class _Art extends StatelessWidget {
   }
 }
 
+/// Artwork with layered shadows, a faint top-left highlight, a hairline edge
+/// and a soft glow of its own colours behind it.
+class _ArtBlock extends StatelessWidget {
+  final ShareCardData d;
+  final double size;
+  final double glow;
+  const _ArtBlock(this.d, this.size, {this.glow = 0.45});
+
+  @override
+  Widget build(BuildContext context) {
+    const r = 5.0;
+    return SizedBox(
+      width: size,
+      height: size,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          if (d.art != null)
+            Positioned(
+              left: 4,
+              right: 4,
+              top: 22,
+              bottom: -14,
+              child: ImageFiltered(
+                imageFilter:
+                    ui.ImageFilter.blur(sigmaX: 22, sigmaY: 22, tileMode: TileMode.decal),
+                child: Opacity(
+                  opacity: glow,
+                  child: Image(image: d.art!, fit: BoxFit.cover),
+                ),
+              ),
+            ),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(r),
+              boxShadow: const [
+                BoxShadow(color: Color(0x4D000000), blurRadius: 2, offset: Offset(0, 1)),
+                BoxShadow(color: Color(0x4D000000), blurRadius: 20, spreadRadius: -4, offset: Offset(0, 10)),
+                BoxShadow(color: Color(0x8C000000), blurRadius: 54, spreadRadius: -14, offset: Offset(0, 34)),
+              ],
+            ),
+            child: Stack(
+              children: [
+                _Art(d, size, r),
+                Positioned.fill(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(r),
+                      gradient: const LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [Color(0x24FFFFFF), Color(0x00FFFFFF)],
+                        stops: [0.0, 0.42],
+                      ),
+                      border: Border.all(color: const Color(0x14FFFFFF), width: 1),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Very fine, fixed noise. Keeps big gradients smooth (no banding).
+class _Grain extends StatelessWidget {
+  const _Grain();
+
+  @override
+  Widget build(BuildContext context) => const Positioned.fill(
+        child: IgnorePointer(child: CustomPaint(painter: _GrainPainter())),
+      );
+}
+
+class _GrainPainter extends CustomPainter {
+  const _GrainPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final r = math.Random(11);
+    final light = <Offset>[], dark = <Offset>[];
+    for (var i = 0; i < 1600; i++) {
+      light.add(Offset(r.nextDouble() * size.width, r.nextDouble() * size.height));
+      dark.add(Offset(r.nextDouble() * size.width, r.nextDouble() * size.height));
+    }
+    canvas.drawPoints(ui.PointMode.points, light,
+        Paint()..strokeWidth = 1.1..color = const Color(0x0FFFFFFF));
+    canvas.drawPoints(ui.PointMode.points, dark,
+        Paint()..strokeWidth = 1.1..color = const Color(0x0D000000));
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter old) => false;
+}
+
 class _Wordmark extends StatelessWidget {
   final Color color;
   const _Wordmark(this.color);
@@ -117,7 +228,7 @@ class _Wordmark extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Image.asset(
         'assets/images/astra_wordmark.png',
-        height: 16,
+        height: 13,
         color: color,
         colorBlendMode: BlendMode.srcIn,
         filterQuality: FilterQuality.high,
@@ -151,7 +262,13 @@ class _Code extends StatelessWidget {
           Container(
             width: 38,
             height: 38,
-            decoration: BoxDecoration(color: on, shape: BoxShape.circle),
+            decoration: BoxDecoration(
+              color: on,
+              shape: BoxShape.circle,
+              boxShadow: const [
+                BoxShadow(color: Color(0x59000000), blurRadius: 12, spreadRadius: -2, offset: Offset(0, 4)),
+              ],
+            ),
             child: Icon(Icons.play_arrow_rounded, color: bg, size: 26),
           ),
           const SizedBox(width: 14),
@@ -181,47 +298,45 @@ class _Code extends StatelessWidget {
   }
 }
 
-class _SolidBg extends StatelessWidget {
+/// Tonal background: soft light from the top corner into a deeper shade.
+class _TonalBg extends StatelessWidget {
   final Color color;
+  final Alignment light;
   final Widget child;
-  const _SolidBg(this.color, this.child);
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-        width: kShareCardW,
-        height: kShareCardH,
-        child: DecoratedBox(
-          decoration: BoxDecoration(color: color),
-          child: DecoratedBox(
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [Color(0x14FFFFFF), Color(0x00000000), Color(0x1F000000)],
-                stops: [0.0, 0.4, 1.0],
-              ),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(28, 28, 28, 28),
-              child: child,
-            ),
-          ),
-        ),
-      );
-}
-
-// 1. Solid: artwork colour, centred, Astra code at the bottom.
-class _SolidCard extends StatelessWidget {
-  final ShareCardData d;
-  const _SolidCard(this.d);
+  const _TonalBg(this.color, this.light, this.child);
 
   @override
   Widget build(BuildContext context) {
-    final bg = solidColorFor(d.palette);
-    final on = onColorFor(bg);
-    return _SolidBg(
-      bg,
-      _SongColumn(d, on, _Code(d.song.id + d.song.title, on, bg), shadow: true),
+    final glow = _tint(color, 0.38);
+    return SizedBox(
+      width: kShareCardW,
+      height: kShareCardH,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [color, _shade(color, 0.42)],
+          ),
+        ),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: RadialGradient(
+              center: light,
+              radius: 1.15,
+              colors: [glow, glow.withAlpha(0)],
+              stops: const [0.0, 0.62],
+            ),
+          ),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              const _Grain(),
+              Padding(padding: const EdgeInsets.all(26), child: child),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -231,37 +346,31 @@ class _SongColumn extends StatelessWidget {
   final ShareCardData d;
   final Color on;
   final Widget code;
-  final bool shadow;
-  const _SongColumn(this.d, this.on, this.code, {this.shadow = false});
+  final double glow;
+  const _SongColumn(this.d, this.on, this.code, {this.glow = 0.45});
 
   @override
   Widget build(BuildContext context) {
     return Column(
       children: [
         Align(alignment: Alignment.centerLeft, child: _Wordmark(on)),
-        const SizedBox(height: 16),
-        DecoratedBox(
-          decoration: BoxDecoration(
-            boxShadow: shadow
-                ? const [
-                    BoxShadow(color: Color(0x66000000), blurRadius: 30, spreadRadius: -8, offset: Offset(0, 16)),
-                  ]
-                : const [],
-          ),
-          child: _Art(d, 188, 8),
-        ),
         const SizedBox(height: 20),
-        Text(d.song.title,
-            textAlign: TextAlign.center,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: _title(on, 24)),
-        const SizedBox(height: 6),
+        _ArtBlock(d, 216, glow: glow),
+        const SizedBox(height: 20),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2),
+          child: Text(d.song.title,
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: _title(on, 26)),
+        ),
+        const SizedBox(height: 8),
         Text(d.song.artist,
             textAlign: TextAlign.center,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: _sub(on.withAlpha(189), 15)),
+            style: _artist(on, 15)),
         const Spacer(),
         code,
       ],
@@ -269,30 +378,298 @@ class _SongColumn extends StatelessWidget {
   }
 }
 
-// 2. Dark: flat near-black, artwork colour only in the Astra code.
+// 1. Solid: deep artwork colour, centred artwork, Astra code at the bottom.
+class _SolidCard extends StatelessWidget {
+  final ShareCardData d;
+  const _SolidCard(this.d);
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = solidColorFor(d.palette);
+    final on = onColorFor(bg);
+    return _TonalBg(
+      bg,
+      const Alignment(-0.8, -1.2),
+      _SongColumn(d, on, _Code(d.song.id + d.song.title, on, _shade(bg, 0.2))),
+    );
+  }
+}
+
+// 2. Dark: near-black, a breath of artwork colour from the top.
 class _DarkCard extends StatelessWidget {
   final ShareCardData d;
   const _DarkCard(this.d);
 
   @override
   Widget build(BuildContext context) {
-    const bg = Color(0xFF121212);
-    final bar = Color.lerp(solidColorFor(d.palette), Colors.white, 0.35)!;
+    const bg = Color(0xFF0E0E11);
+    final c = solidColorFor(d.palette);
+    final bar = _tint(c, 0.55);
     return SizedBox(
       width: kShareCardW,
       height: kShareCardH,
-      child: ColoredBox(
-        color: bg,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(28, 28, 28, 28),
-          child: _SongColumn(d, Colors.white, _Code(d.song.id + d.song.title, bar, bg)),
+      child: DecoratedBox(
+        decoration: const BoxDecoration(color: bg),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: RadialGradient(
+              center: const Alignment(0, -1.15),
+              radius: 1.0,
+              colors: [c.withAlpha(107), c.withAlpha(0)],
+              stops: const [0.0, 0.7],
+            ),
+          ),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              const _Grain(),
+              Padding(
+                padding: const EdgeInsets.all(26),
+                child: _SongColumn(
+                  d,
+                  Colors.white,
+                  _Code(d.song.id + d.song.title, bar, bg),
+                  glow: 0.34,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-// 3. Lyrics: header like Spotify's lyric card, the lines you picked, logo below.
+// 3. Vinyl: artwork sleeve with the record sliding out from behind it.
+class _VinylCard extends StatelessWidget {
+  final ShareCardData d;
+  const _VinylCard(this.d);
+
+  @override
+  Widget build(BuildContext context) {
+    const bg = Color(0xFF0E0E11);
+    final c = solidColorFor(d.palette);
+    final bar = _tint(c, 0.55);
+    return SizedBox(
+      width: kShareCardW,
+      height: kShareCardH,
+      child: DecoratedBox(
+        decoration: const BoxDecoration(color: bg),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: RadialGradient(
+              center: const Alignment(0, -1.15),
+              radius: 1.0,
+              colors: [c.withAlpha(107), c.withAlpha(0)],
+              stops: const [0.0, 0.7],
+            ),
+          ),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              const _Grain(),
+              Padding(
+                padding: const EdgeInsets.all(26),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const _Wordmark(Colors.white),
+                    const SizedBox(height: 20),
+                    SizedBox(
+                      width: 308,
+                      height: 190,
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          Positioned(right: 0, top: 0, child: _Record(d, 190)),
+                          Positioned(left: 0, top: 0, child: _ArtBlock(d, 190, glow: 0.3)),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 22),
+                    Text(d.song.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: _title(Colors.white, 26)),
+                    const SizedBox(height: 8),
+                    Text(d.song.artist,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: _artist(Colors.white, 15)),
+                    const Spacer(),
+                    _Code(d.song.id + d.song.title, bar, bg),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Record extends StatelessWidget {
+  final ShareCardData d;
+  final double size;
+  const _Record(this.d, this.size);
+
+  @override
+  Widget build(BuildContext context) {
+    final label = size * 0.36;
+    return SizedBox(
+      width: size,
+      height: size,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          const Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                boxShadow: [
+                  BoxShadow(color: Color(0xFF000000), blurRadius: 34, spreadRadius: -10, offset: Offset(0, 18)),
+                ],
+              ),
+            ),
+          ),
+          CustomPaint(size: Size.square(size), painter: const _RecordPainter()),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(color: const Color(0x66000000), width: 2),
+            ),
+            child: _Art(d, label, label / 2),
+          ),
+          Container(
+            width: size * 0.07,
+            height: size * 0.07,
+            decoration: const BoxDecoration(color: Color(0xFF0E0E11), shape: BoxShape.circle),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RecordPainter extends CustomPainter {
+  const _RecordPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = size.center(Offset.zero);
+    final r = size.width / 2;
+    canvas.drawCircle(c, r, Paint()..color = const Color(0xFF131317));
+    final ring = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.8;
+    var i = 0;
+    for (double x = r * 0.38; x < r - 1; x += 2.6) {
+      ring.color = (i++ % 3 == 0) ? const Color(0x14FFFFFF) : const Color(0x0A000000);
+      canvas.drawCircle(c, x, ring);
+    }
+    final sheen = Paint()
+      ..shader = const SweepGradient(
+        colors: [
+          Color(0x00FFFFFF),
+          Color(0x1FFFFFFF),
+          Color(0x00FFFFFF),
+          Color(0x00FFFFFF),
+          Color(0x17FFFFFF),
+          Color(0x00FFFFFF),
+          Color(0x00FFFFFF),
+        ],
+        stops: [0.0, 0.1, 0.3, 0.5, 0.62, 0.85, 1.0],
+      ).createShader(Rect.fromCircle(center: c, radius: r));
+    canvas.drawCircle(c, r, sheen);
+    canvas.drawCircle(
+        c,
+        r - 0.5,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1
+          ..color = const Color(0x1FFFFFFF));
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter old) => false;
+}
+
+// 4. Cover: artwork fills the whole card, title sits on a smooth dark fade.
+class _CoverCard extends StatelessWidget {
+  final ShareCardData d;
+  const _CoverCard(this.d);
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: kShareCardW,
+      height: kShareCardH,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (d.art == null)
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [solidColorFor(d.palette), d.palette.darkMuted],
+                ),
+              ),
+            )
+          else
+            Image(image: d.art!, fit: BoxFit.cover, filterQuality: FilterQuality.high),
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.bottomCenter,
+                end: Alignment.topCenter,
+                colors: [Color(0xE6000000), Color(0xA8000000), Color(0x42000000), Color(0x00000000)],
+                stops: [0.0, 0.24, 0.52, 0.74],
+              ),
+            ),
+          ),
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Color(0x4D000000), Color(0x00000000)],
+                stops: [0.0, 0.24],
+              ),
+            ),
+          ),
+          const _Grain(),
+          Padding(
+            padding: const EdgeInsets.all(28),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const _Wordmark(Colors.white),
+                const Spacer(),
+                Text(d.song.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: _title(Colors.white, 35)
+                        .copyWith(letterSpacing: -1.2, height: 1.1)),
+                const SizedBox(height: 8),
+                Text(d.song.artist,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: _artist(Colors.white, 16).copyWith(color: Colors.white.withAlpha(219))),
+                const SizedBox(height: 22),
+                _Code(d.song.id + d.song.title, Colors.white, const Color(0xFF111111)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// 5. Lyrics: header like Spotify's lyric card, the lines you picked, logo below.
 class _LyricsCard extends StatelessWidget {
   final ShareCardData d;
   const _LyricsCard(this.d);
@@ -301,52 +678,68 @@ class _LyricsCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final bg = solidColorFor(d.palette);
     final on = onColorFor(bg);
-    return _SolidBg(
+    return _TonalBg(
       bg,
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              _Art(d, 50, 6),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(d.song.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: _sub(on, 15, w: FontWeight.w800)),
-                    const SizedBox(height: 2),
-                    Text(d.song.artist,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: _sub(on.withAlpha(189), 13)),
-                  ],
+      const Alignment(1.0, -1.2),
+      Padding(
+        padding: const EdgeInsets.all(2),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(5),
+                    boxShadow: const [
+                      BoxShadow(color: Color(0x80000000), blurRadius: 16, spreadRadius: -6, offset: Offset(0, 8)),
+                    ],
+                  ),
+                  child: _Art(d, 52, 5),
                 ),
-              ),
-            ],
-          ),
-          Expanded(
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
+                const SizedBox(width: 13),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(d.song.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: _title(on, 15).copyWith(letterSpacing: -0.1, height: 1.2)),
+                      const SizedBox(height: 2),
+                      Text(d.song.artist,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: _artist(on, 13)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            Expanded(
+              child: Align(
                 alignment: Alignment.centerLeft,
-                child: SizedBox(
-                  width: 304,
-                  child: Text(
-                    d.lyricLines.join('\n'),
-                    style: _title(on, 27).copyWith(height: 1.2, letterSpacing: -0.6),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: SizedBox(
+                    width: 304,
+                    child: Text(
+                      d.lyricLines.join('\n'),
+                      style: _title(on, 28).copyWith(
+                        height: 1.17,
+                        letterSpacing: -0.85,
+                        shadows: const [Shadow(color: Color(0x24000000), blurRadius: 18, offset: Offset(0, 2))],
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-          _Wordmark(on),
-        ],
+            _Wordmark(on),
+          ],
+        ),
       ),
     );
   }

@@ -50,6 +50,8 @@ class _ShareSongSheetState extends State<ShareSongSheet> {
   List<ShareCardStyle> get _styles => [
         ShareCardStyle.solid,
         ShareCardStyle.dark,
+        ShareCardStyle.vinyl,
+        ShareCardStyle.cover,
         if (_lyrics.isNotEmpty) ShareCardStyle.lyrics,
       ];
 
