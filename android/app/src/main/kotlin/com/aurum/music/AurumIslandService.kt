@@ -19,13 +19,19 @@ import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.Paint
 import android.graphics.Outline
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.TransitionDrawable
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.Uri
@@ -40,6 +46,7 @@ import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
@@ -47,6 +54,7 @@ import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.LinearInterpolator
 import android.view.animation.OvershootInterpolator
 import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
@@ -71,9 +79,13 @@ import kotlinx.coroutines.withContext
 import java.net.URL
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.random.Random
 
 class AurumIslandService : Service() {
@@ -90,11 +102,12 @@ class AurumIslandService : Service() {
         private const val PLAY_POP_SCALE = 1.16f
         private const val PLAY_POP_MS = 240L
 
-        private const val EXPAND_MS = 380L
-        private const val COLLAPSE_MS = 340L
+        private const val EXPAND_MS = 520L
+        private const val EXTRA_BOTTOM_DP = 14f
+        private const val COLLAPSE_MS = 320L
         private const val CARD_RADIUS_DP = 34f
-        private const val ART_RADIUS_DP = 20f
-        private const val THUMB_RADIUS_DP = 16f
+        private const val ART_RADIUS_DP = 12f
+        private const val THUMB_RADIUS_DP = 8f
         private const val THUMB_GAP_DP = 8f
 
         private const val UP_NEXT_COUNT = 4
@@ -157,7 +170,55 @@ class AurumIslandService : Service() {
         val artUrl: String?,
         val queueIndex: Int,
         val window: Int,
+        val title: String = "",
+        val artist: String = "",
     )
+
+    private class MorphSpec(
+        val pillRect: RectF,
+        val cardRect: RectF,
+        val pillRadius: Float,
+        val cardRadius: Float,
+    )
+
+    /** Thin progress ring drawn over the pill artwork (foreground drawable). */
+    private class ProgressRingDrawable(
+        private val strokePx: Float,
+        private val ringColor: Int,
+        private val trackColor: Int,
+    ) : Drawable() {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+        }
+        private val box = RectF()
+        var progress: Float = 0f
+            set(value) {
+                val v = value.coerceIn(0f, 1f)
+                if (v != field) {
+                    field = v
+                    invalidateSelf()
+                }
+            }
+
+        override fun draw(canvas: Canvas) {
+            val b = bounds
+            val inset = strokePx / 2f
+            box.set(b.left + inset, b.top + inset, b.right - inset, b.bottom - inset)
+            paint.strokeWidth = strokePx
+            paint.color = trackColor
+            canvas.drawArc(box, 0f, 360f, false, paint)
+            if (progress > 0f) {
+                paint.color = ringColor
+                canvas.drawArc(box, -90f, 360f * progress, false, paint)
+            }
+        }
+
+        override fun setAlpha(alpha: Int) {}
+        override fun setColorFilter(colorFilter: ColorFilter?) {}
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
 
     private class Morph {
         var l = 0f
@@ -211,8 +272,28 @@ class AurumIslandService : Service() {
     private var cardOpenness = 1f
     private var entranceDone = true
 
-    private val expandInterpolator = PathInterpolator(0.16f, 1f, 0.3f, 1f)
-    private val collapseInterpolator = PathInterpolator(0.32f, 0.72f, 0f, 1f)
+    private var upNextExpanded = false
+    private var moreAnimator: ValueAnimator? = null
+    private var tintAnimator: ValueAnimator? = null
+    private var listBottom = 0f
+    private var cardPillOffsetX = 0
+    private var dragMorph: Morph? = null
+    private var dragRange = 1f
+    private var pillRing: ProgressRingDrawable? = null
+    private var ringTicker: Job? = null
+
+    // Underdamped spring step response (about 4.6% overshoot) - the card's height
+    // stretches a hair past its final size and settles, like the iOS island.
+    private val springInterpolator = TimeInterpolator { t ->
+        val z = 0.7f
+        val w0 = 12f
+        val wd = w0 * sqrt(1f - z * z)
+        val e = exp(-z * w0 * t)
+        1f - e * (cos(wd * t) + (z * w0 / wd) * sin(wd * t))
+    }
+
+    private val expandInterpolator = PathInterpolator(0.22f, 1f, 0.36f, 1f)
+    private val collapseInterpolator = PathInterpolator(0.4f, 0f, 0.1f, 1f)
 
     private fun rawFloat(key: String): Float? {
         val raw = try { prefs.all[key] } catch (_: Throwable) { null }
@@ -353,6 +434,9 @@ class AurumIslandService : Service() {
         artworkJob?.cancel()
         likeSyncJob?.cancel()
         cardAnimator?.cancel()
+        tintAnimator?.cancel()
+        moreAnimator?.cancel()
+        ringTicker?.cancel()
         scope.coroutineContext[Job]?.cancel()
         stopWaveBars()
         removePillView()
@@ -456,8 +540,73 @@ class AurumIslandService : Service() {
         }
     }
 
+    private fun attachPillRing(iv: ImageView) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            pillRing = null
+            return
+        }
+        val ring = ProgressRingDrawable(dpToPx(1.6f).toFloat(), 0xF2FFFFFF.toInt(), 0x33FFFFFF)
+        iv.foreground = ring
+        pillRing = ring
+        updatePillRing()
+    }
+
+    private fun updatePillRing() {
+        val ring = pillRing ?: return
+        val p = AurumMediaSessionService.sharedEngine?.player ?: return
+        val d = p.duration
+        ring.progress = if (d > 0) p.currentPosition.toFloat() / d.toFloat() else 0f
+    }
+
+    private fun syncRingTicker(isPlaying: Boolean) {
+        updatePillRing()
+        if (!isPlaying || pillView == null) {
+            ringTicker?.cancel()
+            ringTicker = null
+            return
+        }
+        if (ringTicker?.isActive == true) return
+        ringTicker = scope.launch {
+            while (pillView != null) {
+                delay(2000L)
+                updatePillRing()
+                if (AurumMediaSessionService.sharedEngine?.player?.isPlaying != true) break
+            }
+        }
+    }
+
     private fun setTextIfChanged(tv: TextView?, value: String) {
         if (tv != null && tv.text?.toString() != value) tv.text = value
+    }
+
+    private fun setSeekThumbAlpha(sb: SeekBar, a: Int) {
+        sb.thumb?.mutate()?.alpha = a
+        sb.invalidate()
+    }
+
+    private fun animateSeekThumb(sb: SeekBar, show: Boolean) {
+        val from = sb.thumb?.alpha ?: 0
+        ValueAnimator.ofInt(from, if (show) 255 else 0).apply {
+            duration = 140L
+            addUpdateListener { setSeekThumbAlpha(sb, it.animatedValue as Int) }
+            start()
+        }
+    }
+
+    private fun crossfadeText(tv: TextView?, value: String) {
+        if (tv == null) return
+        tv.tag = value
+        if (tv.text.toString() == value) return
+        if (!tv.isAttachedToWindow || tv.alpha < 0.99f || !entranceDone) {
+            tv.text = value
+            return
+        }
+        tv.animate().cancel()
+        tv.animate().alpha(0f).setDuration(90L).withEndAction {
+            tv.text = (tv.tag as? String) ?: value
+            tv.isSelected = true
+            tv.animate().alpha(1f).setDuration(190L).start()
+        }.start()
     }
 
     private fun refreshFromPlayer() {
@@ -478,14 +627,17 @@ class AurumIslandService : Service() {
         val artworkUri = metadata?.artworkUri?.toString()
         val isPlaying = player.isPlaying
 
-        if (pillView != null) startOrStopWaveBars(isPlaying)
+        if (pillView != null) {
+            startOrStopWaveBars(isPlaying)
+            syncRingTicker(isPlaying)
+        }
 
         expandedView?.let { view ->
             view.findViewById<TextView>(R.id.island_expanded_title)?.let {
-                setTextIfChanged(it, title)
+                crossfadeText(it, title)
                 it.isSelected = true
             }
-            setTextIfChanged(view.findViewById<TextView>(R.id.island_expanded_artist), artist)
+            crossfadeText(view.findViewById<TextView>(R.id.island_expanded_artist), artist)
             setPlayPauseState(view, isPlaying, animate = false)
             updateSeekbar(player)
             updateQueueThumbnails(player)
@@ -614,7 +766,18 @@ class AurumIslandService : Service() {
 
     private fun setPlayPauseState(view: View, isPlaying: Boolean, animate: Boolean) {
         val icon = view.findViewById<ImageView>(R.id.island_expanded_play_pause) ?: return
-        icon.setImageResource(if (isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play)
+        val resId = if (isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play
+        val prev = icon.drawable
+        val next = getDrawable(resId)
+        if (animate && prev != null && next != null) {
+            val from = (prev as? TransitionDrawable)?.getDrawable(1) ?: prev
+            val td = TransitionDrawable(arrayOf(from, next))
+            td.isCrossFadeEnabled = true
+            icon.setImageDrawable(td)
+            td.startTransition(170)
+        } else {
+            icon.setImageResource(resId)
+        }
         if (!animate) return
         icon.animate().cancel()
         icon.scaleX = 1f
@@ -746,8 +909,13 @@ class AurumIslandService : Service() {
                 if (w == C.INDEX_UNSET || w >= player.mediaItemCount) {
                     out.add(none)
                 } else {
-                    val art = player.getMediaItemAt(w).mediaMetadata.artworkUri?.toString()
-                    out.add(UpNext(true, art, -1, w))
+                    val md = player.getMediaItemAt(w).mediaMetadata
+                    out.add(
+                        UpNext(
+                            true, md.artworkUri?.toString(), -1, w,
+                            md.title?.toString().orEmpty(), md.artist?.toString().orEmpty(),
+                        )
+                    )
                 }
             }
             return out
@@ -761,12 +929,20 @@ class AurumIslandService : Service() {
             if (queue.isNotEmpty()) {
                 val song = queue.getOrNull(idx)
                 out.add(
-                    if (song != null) UpNext(true, song.artworkUrl.takeIf { it.isNotEmpty() }, idx, -1)
+                    if (song != null) UpNext(
+                        true, song.artworkUrl.takeIf { it.isNotEmpty() }, idx, -1,
+                        song.title, song.artist,
+                    )
                     else none
                 )
             } else if (idx < player.mediaItemCount) {
-                val art = player.getMediaItemAt(idx).mediaMetadata.artworkUri?.toString()
-                out.add(UpNext(true, art, -1, idx))
+                val md = player.getMediaItemAt(idx).mediaMetadata
+                out.add(
+                    UpNext(
+                        true, md.artworkUri?.toString(), -1, idx,
+                        md.title?.toString().orEmpty(), md.artist?.toString().orEmpty(),
+                    )
+                )
             } else {
                 out.add(none)
             }
@@ -781,13 +957,139 @@ class AurumIslandService : Service() {
         R.id.island_queue_thumb_4,
     )
 
+    private fun upRowIds() = listOf(
+        R.id.island_upnext_row_1,
+        R.id.island_upnext_row_2,
+        R.id.island_upnext_row_3,
+        R.id.island_upnext_row_4,
+    )
+
+    private fun upTitleIds() = listOf(
+        R.id.island_upnext_title_1,
+        R.id.island_upnext_title_2,
+        R.id.island_upnext_title_3,
+        R.id.island_upnext_title_4,
+    )
+
+    private fun upArtistIds() = listOf(
+        R.id.island_upnext_artist_1,
+        R.id.island_upnext_artist_2,
+        R.id.island_upnext_artist_3,
+        R.id.island_upnext_artist_4,
+    )
+
     private fun updateQueueThumbnails(player: Player) {
         val view = expandedView ?: return
         val slots = computeUpNext(player)
         upNextSlots = slots
-        for ((i, id) in thumbIds().withIndex()) {
-            val iv = view.findViewById<ImageView>(id) ?: continue
-            bindThumb(iv, slots[i])
+        val any = slots.firstOrNull()?.exists == true
+        val vis = if (any) View.VISIBLE else View.GONE
+        view.findViewById<View>(R.id.island_upnext_divider)?.visibility = vis
+        view.findViewById<View>(R.id.island_upnext_header)?.visibility = vis
+        view.findViewById<View>(R.id.island_expanded_queue_row)?.visibility = vis
+        if (!any) return
+        val limit = if (upNextExpanded) UP_NEXT_COUNT else 1
+        for (i in 0 until limit) bindUpNextRow(view, i, slots[i])
+    }
+
+    private fun bindUpNextRow(view: View, i: Int, slot: UpNext) {
+        val row = view.findViewById<View>(upRowIds()[i]) ?: return
+        row.visibility = if (slot.exists) View.VISIBLE else View.GONE
+        row.isClickable = slot.exists
+        setTextIfChanged(view.findViewById<TextView>(upTitleIds()[i]), slot.title)
+        setTextIfChanged(view.findViewById<TextView>(upArtistIds()[i]), slot.artist)
+        view.findViewById<ImageView>(thumbIds()[i])?.let { bindThumb(it, slot) }
+    }
+
+    private fun toggleUpNext(view: View) {
+        if (!entranceDone || !isExpanded) return
+        val more = view.findViewById<View>(R.id.island_upnext_more) ?: return
+        upNextExpanded = !upNextExpanded
+        val chevron = view.findViewById<View>(R.id.island_upnext_chevron)
+        chevron?.animate()?.cancel()
+        chevron?.animate()?.rotation(if (upNextExpanded) 180f else 0f)?.setDuration(240L)?.start()
+        if (upNextExpanded) {
+            AurumMediaSessionService.sharedEngine?.player?.let { updateQueueThumbnails(it) }
+        }
+        animateUpNextHeight(view, more, upNextExpanded)
+        tick(view)
+        scheduleAutoCollapse()
+    }
+
+    /**
+     * Opens/closes the extra Up next rows. The window is resized once; the visible
+     * card edge is animated through the clip outline, so no per-frame window relayouts.
+     */
+    private fun animateUpNextHeight(view: View, more: View, show: Boolean) {
+        val extra = dpToPx(EXTRA_BOTTOM_DP)
+        val running = moreAnimator?.isRunning == true
+        val startBottom = if (running) listBottom else (view.height - extra).toFloat()
+        moreAnimator?.cancel()
+        val parentW = (more.parent as? View)?.width ?: 0
+        if (parentW <= 0) {
+            more.visibility = if (show) View.VISIBLE else View.GONE
+            return
+        }
+        more.measure(
+            View.MeasureSpec.makeMeasureSpec(parentW, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        val full = more.measuredHeight
+        val shownNow = more.visibility == View.VISIBLE && more.height > 0
+        val baseBottom = (view.height - extra).toFloat() - (if (shownNow) more.height else 0)
+        val endBottom = if (show) baseBottom + full else baseBottom
+
+        val r = dpToPx(CARD_RADIUS_DP).toFloat()
+        listBottom = startBottom
+        view.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(v: View, outline: Outline) {
+                outline.setRoundRect(0, 0, v.width, max(1, listBottom.roundToInt()), r)
+            }
+        }
+        view.clipToOutline = true
+        view.invalidateOutline()
+
+        more.animate().cancel()
+        if (show) {
+            more.alpha = 0f
+            more.visibility = View.VISIBLE
+        }
+        more.animate()
+            .alpha(if (show) 1f else 0f)
+            .setStartDelay(if (show) 60L else 0L)
+            .setDuration(if (show) 260L else 150L)
+            .start()
+
+        moreAnimator = ValueAnimator.ofFloat(startBottom, endBottom).apply {
+            duration = 320L
+            interpolator = expandInterpolator
+            addUpdateListener {
+                listBottom = it.animatedValue as Float
+                view.invalidateOutline()
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                private var cancelled = false
+                override fun onAnimationCancel(animation: Animator) { cancelled = true }
+                override fun onAnimationEnd(animation: Animator) {
+                    if (cancelled) return
+                    if (show) {
+                        installRestOutline(view)
+                    } else {
+                        more.visibility = View.GONE
+                        // keep the animated edge until the window has shrunk, then go back to the rest outline
+                        view.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+                            override fun onLayoutChange(
+                                v: View, l: Int, t: Int, r2: Int, b: Int,
+                                ol: Int, ot: Int, or2: Int, ob: Int,
+                            ) {
+                                v.removeOnLayoutChangeListener(this)
+                                if (expandedView === v && !(cardAnimator?.isRunning ?: false)) installRestOutline(v)
+                            }
+                        })
+                    }
+                }
+            })
+            start()
         }
     }
 
@@ -796,14 +1098,8 @@ class AurumIslandService : Service() {
             iv.tag = null
             iv.setImageDrawable(null)
             iv.setBackgroundResource(R.drawable.island_thumb_placeholder)
-            iv.alpha = 0.28f
-            iv.isClickable = false
-            setForegroundCompat(iv, null)
             return
         }
-        iv.alpha = 1f
-        iv.isClickable = true
-        setForegroundCompat(iv, R.drawable.island_thumb_fg)
         val url = slot.artUrl
         if (url.isNullOrEmpty()) {
             iv.tag = null
@@ -811,7 +1107,7 @@ class AurumIslandService : Service() {
             iv.setBackgroundResource(R.drawable.island_thumb_placeholder)
             return
         }
-        val size = if (thumbSizePx > 0) thumbSizePx else dpToPx(64f)
+        val size = if (thumbSizePx > 0) thumbSizePx else dpToPx(40f)
         val key = "$url@$size"
         if (iv.tag == key && iv.drawable != null) return
         iv.tag = key
@@ -876,28 +1172,26 @@ class AurumIslandService : Service() {
         scheduleAutoCollapse()
     }
 
+    @Suppress("UNUSED_PARAMETER")
     private fun sizeQueueThumbs(view: View, cardWidthPx: Int) {
-        val inner = cardWidthPx - view.paddingLeft - view.paddingRight
-        val gap = dpToPx(THUMB_GAP_DP)
-        val size = ((inner - gap * (UP_NEXT_COUNT - 1)) / UP_NEXT_COUNT).coerceAtLeast(dpToPx(40f))
-        thumbSizePx = size
-        for ((i, id) in thumbIds().withIndex()) {
-            val iv = view.findViewById<ImageView>(id) ?: continue
-            iv.layoutParams = LinearLayout.LayoutParams(size, size).apply {
-                marginEnd = if (i < UP_NEXT_COUNT - 1) gap else 0
-            }
-            clipRounded(iv, THUMB_RADIUS_DP)
-            iv.isClickable = false
+        thumbSizePx = dpToPx(40f)
+        for (id in thumbIds()) {
+            view.findViewById<ImageView>(id)?.let { clipRounded(it, 8f) }
         }
     }
 
     private fun setArt(iv: ImageView, bmp: Bitmap, fade: Boolean) {
         iv.background = null
-        iv.setImageBitmap(bmp)
-        if (fade) {
-            iv.animate().cancel()
-            iv.alpha = 0.3f
-            iv.animate().alpha(1f).setDuration(200L).start()
+        val next = BitmapDrawable(resources, bmp)
+        val prev = iv.drawable
+        if (fade && prev != null) {
+            val from = (prev as? TransitionDrawable)?.getDrawable(1) ?: prev
+            val td = TransitionDrawable(arrayOf(from, next))
+            td.isCrossFadeEnabled = true
+            iv.setImageDrawable(td)
+            td.startTransition(320)
+        } else {
+            iv.setImageDrawable(next)
         }
     }
 
@@ -1021,25 +1315,42 @@ class AurumIslandService : Service() {
         root.findViewById<SeekBar>(R.id.island_expanded_seekbar)?.let {
             it.progressTintList = ColorStateList.valueOf(accent)
         }
-        root.findViewById<TextView>(R.id.island_expanded_wordmark)?.setTextColor(accent)
         updateShuffleIcon(root, AurumMediaSessionService.sharedEngine?.player?.shuffleModeEnabled == true)
         updateLikeIcon(root)
     }
 
     private fun tintBackground(bg: android.graphics.drawable.Drawable?, accent: Int) {
         val gd = bg?.mutate() as? GradientDrawable ?: return
-        gd.setStroke(dpToPx(1f), Color.argb(0x30, Color.red(accent), Color.green(accent), Color.blue(accent)))
+        gd.setStroke(0, Color.TRANSPARENT)
     }
 
     private fun setCardColors(bg: GradientDrawable, base: Int) {
         bg.orientation = GradientDrawable.Orientation.TOP_BOTTOM
         bg.setColors(
             intArrayOf(
-                ColorUtils.blendARGB(base, Color.BLACK, 0.42f),
+                ColorUtils.blendARGB(base, Color.BLACK, 0.28f),
                 base,
-                ColorUtils.blendARGB(base, Color.BLACK, 0.30f),
+                ColorUtils.blendARGB(base, Color.BLACK, 0.62f),
             )
         )
+    }
+
+    private fun smooth(x: Float): Float {
+        val c = x.coerceIn(0f, 1f)
+        return c * c * (3f - 2f * c)
+    }
+
+    /** Deep, saturated version of the artwork color (keeps hue, fixes lightness). */
+    private fun richTint(swatch: Int): Int {
+        val hsl = FloatArray(3)
+        ColorUtils.colorToHSL(swatch, hsl)
+        if (hsl[1] > 0.12f) {
+            hsl[1] = hsl[1].coerceIn(0.40f, 0.75f)
+            hsl[2] = hsl[2].coerceIn(0.21f, 0.30f)
+        } else {
+            hsl[2] = hsl[2].coerceIn(0.14f, 0.22f)
+        }
+        return ColorUtils.HSLToColor(hsl)
     }
 
     private suspend fun tintExpandedBackground(bitmap: Bitmap) {
@@ -1047,19 +1358,15 @@ class AurumIslandService : Service() {
             val palette = Palette.from(bitmap).generate()
             (palette.vibrantSwatch ?: palette.mutedSwatch ?: palette.dominantSwatch)?.rgb
         } ?: return
-        var tinted = ColorUtils.blendARGB(DEFAULT_CARD_BASE, swatchColor, 0.78f)
-        var guard = 0
-        while (ColorUtils.calculateLuminance(tinted) > 0.22 && guard < 8) {
-            tinted = ColorUtils.blendARGB(tinted, Color.BLACK, 0.12f)
-            guard++
-        }
+        val tinted = richTint(swatchColor)
         val fromColor = currentExpandedTint
         currentExpandedTint = tinted
         val view = expandedView ?: return
         if (cardAnimator?.isRunning == true) return
         val bg = view.background?.mutate() as? GradientDrawable ?: return
-        ValueAnimator.ofArgb(fromColor, tinted).apply {
-            duration = 260L
+        tintAnimator?.cancel()
+        tintAnimator = ValueAnimator.ofArgb(fromColor, tinted).apply {
+            duration = 480L
             interpolator = DecelerateInterpolator()
             addUpdateListener { anim ->
                 if (!view.isAttachedToWindow) { cancel(); return@addUpdateListener }
@@ -1260,7 +1567,10 @@ class AurumIslandService : Service() {
         val params = baseParams()
         applyPillCustomization(view, params, snapshot)
         setIdleBars(view)
-        view.findViewById<ImageView>(R.id.island_pill_artwork)?.let { clipCircle(it) }
+        view.findViewById<ImageView>(R.id.island_pill_artwork)?.let {
+            clipCircle(it)
+            attachPillRing(it)
+        }
         applyArtworkTo(view)
 
         view.setOnClickListener { expand() }
@@ -1311,7 +1621,10 @@ class AurumIslandService : Service() {
         } else {
             basePad
         }
-        view.setPadding(view.paddingLeft, topPad, view.paddingRight, view.paddingBottom)
+        view.setPadding(
+            view.paddingLeft, topPad, view.paddingRight,
+            view.paddingBottom + dpToPx(EXTRA_BOTTOM_DP),
+        )
 
         sizeQueueThumbs(view, cardWidth)
         view.findViewById<ImageView>(R.id.island_expanded_artwork)?.let {
@@ -1405,22 +1718,20 @@ class AurumIslandService : Service() {
             }
         }
 
-        for ((i, id) in thumbIds().withIndex()) {
-            view.findViewById<ImageView>(id)?.let { thumb ->
-                attachPressScale(thumb, 0.92f)
-                thumb.setOnClickListener {
-                    tick(thumb)
-                    onUpNextTapped(i)
-                }
-                thumb.isClickable = false
+        for ((i, id) in upRowIds().withIndex()) {
+            view.findViewById<View>(id)?.setOnClickListener { row ->
+                tick(row)
+                onUpNextTapped(i)
             }
         }
+        view.findViewById<View>(R.id.island_upnext_header)?.setOnClickListener { toggleUpNext(view) }
 
         view.findViewById<SeekBar>(R.id.island_expanded_seekbar)?.setOnSeekBarChangeListener(
             object : SeekBar.OnSeekBarChangeListener {
                 override fun onStartTrackingTouch(seekBar: SeekBar) {
                     isUserScrubbing = true
                     autoCollapseJob?.cancel()
+                    animateSeekThumb(seekBar, true)
                 }
                 override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
                     if (!fromUser) return
@@ -1436,18 +1747,63 @@ class AurumIslandService : Service() {
                         player.seekTo((duration * (seekBar.progress / 1000.0)).toLong())
                     }
                     isUserScrubbing = false
+                    animateSeekThumb(seekBar, false)
                     scheduleAutoCollapse()
                 }
             }
         )
+        view.findViewById<SeekBar>(R.id.island_expanded_seekbar)?.let { setSeekThumbAlpha(it, 0) }
 
-        view.setOnClickListener { collapse() }
-        view.setOnTouchListener { _, e ->
-            if (e.actionMasked == MotionEvent.ACTION_OUTSIDE) {
-                collapse()
-                true
-            } else {
-                false
+        val slop = dpToPx(8f)
+        var downY = 0f
+        var downTime = 0L
+        var dragging = false
+        var tracker: VelocityTracker? = null
+        view.setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_OUTSIDE -> {
+                    collapse()
+                    true
+                }
+                MotionEvent.ACTION_DOWN -> {
+                    downY = e.rawY
+                    downTime = e.eventTime
+                    dragging = false
+                    tracker?.recycle()
+                    tracker = VelocityTracker.obtain().also { it.addMovement(e) }
+                    autoCollapseJob?.cancel()
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    tracker?.addMovement(e)
+                    val up = downY - e.rawY
+                    if (!dragging && up > slop && entranceDone && isExpanded) {
+                        dragging = true
+                        beginDrag(v)
+                    }
+                    if (dragging) dragCard(v, up)
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    tracker?.addMovement(e)
+                    tracker?.computeCurrentVelocity(1000)
+                    val vy = tracker?.yVelocity ?: 0f
+                    tracker?.recycle()
+                    tracker = null
+                    val up = downY - e.rawY
+                    if (dragging) {
+                        dragging = false
+                        endDrag(v, up, vy)
+                    } else if (e.actionMasked == MotionEvent.ACTION_UP &&
+                        e.eventTime - downTime < 350L && abs(up) < slop
+                    ) {
+                        collapse()
+                    } else {
+                        scheduleAutoCollapse()
+                    }
+                    true
+                }
+                else -> false
             }
         }
     }
@@ -1458,58 +1814,95 @@ class AurumIslandService : Service() {
 
     private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
 
-    private fun animateOpenness(
-        view: View,
-        pillRect: RectF,
-        cardRect: RectF,
-        pillRadius: Float,
-        cardRadius: Float,
-        from: Float,
-        to: Float,
-        durationMs: Long,
-        timing: TimeInterpolator,
-        onEnd: () -> Unit,
-    ) {
-        cardAnimator?.cancel()
-        val closing = to < from
-        val m = Morph()
-        val bg = view.background?.mutate() as? GradientDrawable
+    private fun buildSpec(w: Int, h: Int, pillOffsetX: Int): MorphSpec {
+        val cardH = (h - dpToPx(EXTRA_BOTTOM_DP)).coerceAtLeast(1)
+        val ph = if (pillH > 0) pillH else dpToPx(DEFAULT_HEIGHT_DP)
+        return MorphSpec(
+            pillRect = pillRectInCard(w, cardH, pillOffsetX),
+            cardRect = RectF(0f, 0f, w.toFloat(), cardH.toFloat()),
+            pillRadius = min(ph, cardH) / 2f,
+            cardRadius = dpToPx(CARD_RADIUS_DP).toFloat(),
+        )
+    }
+
+    private fun applyMorph(view: View, m: Morph, spec: MorphSpec, gW: Float, gH: Float) {
+        m.l = lerp(spec.pillRect.left, spec.cardRect.left, gW)
+        m.t = lerp(spec.pillRect.top, spec.cardRect.top, gW)
+        m.r = lerp(spec.pillRect.right, spec.cardRect.right, gW)
+        m.b = min(lerp(spec.pillRect.bottom, spec.cardRect.bottom, gH), view.height.toFloat())
+        m.rad = lerp(spec.pillRadius, spec.cardRadius, gW)
+        view.invalidateOutline()
+    }
+
+    private fun installMorphOutline(view: View, m: Morph) {
         view.outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(v: View, outline: Outline) {
                 outline.setRoundRect(m.l.roundToInt(), m.t.roundToInt(), m.r.roundToInt(), m.b.roundToInt(), m.rad)
             }
         }
         view.clipToOutline = true
+    }
 
-        fun render(g: Float) {
-            cardOpenness = g
-            m.l = lerp(pillRect.left, cardRect.left, g)
-            m.t = lerp(pillRect.top, cardRect.top, g)
-            m.r = lerp(pillRect.right, cardRect.right, g)
-            m.b = lerp(pillRect.bottom, cardRect.bottom, g)
-            m.rad = lerp(pillRadius, cardRadius, g)
-            view.invalidateOutline()
+    /**
+     * Width follows [timing]; height follows [heightTiming] (spring, may overshoot a
+     * little into the transparent strip kept below the card). Colors fade to the
+     * pill's black only when the card is already pill-sized.
+     */
+    private fun animateOpenness(
+        view: View,
+        spec: MorphSpec,
+        from: Float,
+        to: Float,
+        durationMs: Long,
+        timing: TimeInterpolator,
+        heightTiming: TimeInterpolator? = null,
+        onEnd: () -> Unit,
+    ) {
+        cardAnimator?.cancel()
+        tintAnimator?.cancel()
+        val closing = to < from
+        val fromClosed = !closing && from < 0.5f
+        val m = Morph()
+        val bg = view.background?.mutate() as? GradientDrawable
+        installMorphOutline(view, m)
+
+        var lastBase = 0
+        var hasBase = false
+        fun render(gW: Float, gH: Float) {
+            cardOpenness = gW.coerceIn(0f, 1f)
+            applyMorph(view, m, spec, gW, gH)
             if (bg != null) {
-                val k = if (closing) (g / 0.12f).coerceIn(0f, 1f)
-                        else (g / 0.55f).coerceIn(0f, 1f)
-                setCardColors(bg, ColorUtils.blendARGB(Color.BLACK, currentExpandedTint, k))
+                val k = when {
+                    closing -> smooth(gW / 0.08f)
+                    fromClosed -> smooth(gW / 0.5f)
+                    else -> 1f
+                }
+                val base = ColorUtils.blendARGB(Color.BLACK, currentExpandedTint, k)
+                if (!hasBase || base != lastBase) {
+                    hasBase = true
+                    lastBase = base
+                    setCardColors(bg, base)
+                }
             }
         }
 
-        render(from)
-        val a = ValueAnimator.ofFloat(from, to).apply {
+        render(from, from)
+        val a = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = durationMs
-            interpolator = timing
+            interpolator = LinearInterpolator()
             addUpdateListener { anim ->
                 if (!view.isAttachedToWindow) { anim.cancel(); return@addUpdateListener }
-                render(anim.animatedValue as Float)
+                val t = anim.animatedValue as Float
+                val gW = from + (to - from) * timing.getInterpolation(t)
+                val gH = from + (to - from) * (heightTiming ?: timing).getInterpolation(t)
+                render(gW, gH)
             }
             addListener(object : AnimatorListenerAdapter() {
                 private var cancelled = false
                 override fun onAnimationCancel(animation: Animator) { cancelled = true }
                 override fun onAnimationEnd(animation: Animator) {
                     if (cancelled) return
-                    render(to)
+                    render(to, to)
                     onEnd()
                 }
             })
@@ -1519,13 +1912,76 @@ class AurumIslandService : Service() {
     }
 
     private fun installRestOutline(view: View) {
-        clipRounded(view, CARD_RADIUS_DP)
+        val r = dpToPx(CARD_RADIUS_DP).toFloat()
+        val extra = dpToPx(EXTRA_BOTTOM_DP)
+        view.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(v: View, outline: Outline) {
+                outline.setRoundRect(0, 0, v.width, max(1, v.height - extra), r)
+            }
+        }
+        view.clipToOutline = true
         view.invalidateOutline()
+    }
+
+    // ---- swipe-up to close: the card follows the finger, then collapses or springs back
+    private fun beginDrag(v: View) {
+        cardAnimator?.cancel()
+        tintAnimator?.cancel()
+        if (moreAnimator?.isRunning == true) {
+            moreAnimator?.cancel()
+            if (!upNextExpanded) v.findViewById<View>(R.id.island_upnext_more)?.visibility = View.GONE
+        }
+        (v as? ViewGroup)?.let { grp ->
+            for (i in 0 until grp.childCount) grp.getChildAt(i).animate().cancel()
+        }
+        val spec = buildSpec(v.width, v.height, cardPillOffsetX)
+        dragRange = max(1f, spec.cardRect.bottom - spec.pillRect.bottom)
+        val m = Morph()
+        installMorphOutline(v, m)
+        dragMorph = m
+        cardOpenness = 1f
+        applyMorph(v, m, spec, 1f, 1f)
+    }
+
+    private fun dragCard(v: View, up: Float) {
+        val m = dragMorph ?: return
+        val spec = buildSpec(v.width, v.height, cardPillOffsetX)
+        val g = (1f - up / dragRange).coerceIn(0.35f, 1f)
+        cardOpenness = g
+        applyMorph(v, m, spec, g, g)
+        val a = smooth((g - 0.55f) / 0.45f)
+        (v as? ViewGroup)?.let { grp ->
+            for (i in 0 until grp.childCount) grp.getChildAt(i).alpha = a
+        }
+    }
+
+    private fun endDrag(v: View, up: Float, velocityY: Float) {
+        dragMorph = null
+        if (up > dragRange * 0.2f || velocityY < -900f) {
+            collapse()
+            return
+        }
+        val spec = buildSpec(v.width, v.height, cardPillOffsetX)
+        animateOpenness(
+            view = v,
+            spec = spec,
+            from = cardOpenness,
+            to = 1f,
+            durationMs = 340L,
+            timing = expandInterpolator,
+            heightTiming = springInterpolator,
+        ) { installRestOutline(v) }
+        (v as? ViewGroup)?.let { grp ->
+            for (i in 0 until grp.childCount) {
+                grp.getChildAt(i).animate().alpha(1f).setDuration(180L).start()
+            }
+        }
+        scheduleAutoCollapse()
     }
 
     private fun staggerIn(root: View) {
         val g = root as? ViewGroup ?: return
-        val lift = dpToPx(10f).toFloat()
+        val lift = dpToPx(8f).toFloat()
         for (i in 0 until g.childCount) {
             val c = g.getChildAt(i)
             c.animate().cancel()
@@ -1542,7 +1998,7 @@ class AurumIslandService : Service() {
 
     private fun hideChildren(root: View) {
         val g = root as? ViewGroup ?: return
-        val lift = dpToPx(10f).toFloat()
+        val lift = dpToPx(8f).toFloat()
         for (i in 0 until g.childCount) {
             val c = g.getChildAt(i)
             c.animate().cancel()
@@ -1576,6 +2032,10 @@ class AurumIslandService : Service() {
         val outgoingPill = pillView
         val pillParams = outgoingPill?.layoutParams as? WindowManager.LayoutParams
         val pillOffsetX = pillParams?.x ?: 0
+        cardPillOffsetX = pillOffsetX
+        upNextExpanded = false
+        ringTicker?.cancel()
+        ringTicker = null
 
         addExpandedView()
         val ev = expandedView
@@ -1603,14 +2063,12 @@ class AurumIslandService : Service() {
                 }
                 animateOpenness(
                     view = ev,
-                    pillRect = pillRectInCard(w, h, pillOffsetX),
-                    cardRect = RectF(0f, 0f, w.toFloat(), h.toFloat()),
-                    pillRadius = min(pillH.takeIf { it > 0 } ?: dpToPx(DEFAULT_HEIGHT_DP), h) / 2f,
-                    cardRadius = dpToPx(CARD_RADIUS_DP).toFloat(),
+                    spec = buildSpec(w, h, pillOffsetX),
                     from = 0f,
                     to = 1f,
                     durationMs = EXPAND_MS,
                     timing = expandInterpolator,
+                    heightTiming = springInterpolator,
                 ) { installRestOutline(ev) }
                 staggerIn(ev)
                 return true
@@ -1652,6 +2110,8 @@ class AurumIslandService : Service() {
         autoCollapseJob?.cancel()
         likeSyncJob?.cancel()
         isUserScrubbing = false
+        moreAnimator?.cancel()
+        dragMorph = null
         val startOpenness = cardOpenness.coerceIn(0f, 1f)
         cardAnimator?.cancel()
         val outgoing = expandedView
@@ -1667,13 +2127,18 @@ class AurumIslandService : Service() {
             p.alpha = 0f
             p.animate()
                 .alpha(1f)
-                .setStartDelay((COLLAPSE_MS * 0.6f).toLong())
-                .setDuration((COLLAPSE_MS * 0.4f).toLong())
+                .setStartDelay((COLLAPSE_MS * 0.35f).toLong())
+                .setDuration((COLLAPSE_MS * 0.5f).toLong())
                 .setInterpolator(DecelerateInterpolator())
                 .start()
         }
 
         if (outgoing != null) {
+            outgoing.setOnTouchListener(null)
+            (outgoing.layoutParams as? WindowManager.LayoutParams)?.let { lp ->
+                lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                try { windowManager.updateViewLayout(outgoing, lp) } catch (_: Throwable) {}
+            }
             dyingViews.add(outgoing)
             val finish = {
                 outgoing.alpha = 0f
@@ -1695,10 +2160,7 @@ class AurumIslandService : Service() {
                 }
                 animateOpenness(
                     view = outgoing,
-                    pillRect = pillRectInCard(w, h, pillOffsetX),
-                    cardRect = RectF(0f, 0f, w.toFloat(), h.toFloat()),
-                    pillRadius = min(pillH.takeIf { it > 0 } ?: dpToPx(DEFAULT_HEIGHT_DP), h) / 2f,
-                    cardRadius = dpToPx(CARD_RADIUS_DP).toFloat(),
+                    spec = buildSpec(w, h, pillOffsetX),
                     from = startOpenness,
                     to = 0f,
                     durationMs = COLLAPSE_MS,
@@ -1712,7 +2174,7 @@ class AurumIslandService : Service() {
     private fun scheduleAutoCollapse() {
         autoCollapseJob?.cancel()
         autoCollapseJob = scope.launch {
-            delay(AUTO_COLLAPSE_MS)
+            delay(if (upNextExpanded) 12_000L else AUTO_COLLAPSE_MS)
             collapse()
         }
     }

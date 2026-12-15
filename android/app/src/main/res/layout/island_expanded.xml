@@ -1,15 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Expanded Dynamic Island card.
+  Expanded Dynamic Island card - compact, Spotify-style now-playing.
   Row 1: artwork / title + artist / like.
   Row 2: seekbar + timestamps.
   Row 3: shuffle / prev / play-pause (white disc) / next / audio route.
-  Row 4: UP NEXT - four equal, perfectly square, tappable tiles. Their pixel
-         size is computed in AurumIslandService from the card width so the row
-         fills the card exactly; the rounded shape comes from a view outline
-         (not baked into the bitmap) so all four are identical.
-  Card width, top padding (kept clear of the camera hole) and colors are set at
-  runtime; the values here are only defaults.
+  Row 4: UP NEXT - header (tap to expand) + song rows (cover, title, artist).
+         Only the next song shows by default; the header reveals the next four.
+  Card width, top padding (clear of the camera hole) and colors are set at runtime.
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/island_expanded_root"
@@ -20,7 +17,7 @@
     android:paddingStart="20dp"
     android:paddingEnd="20dp"
     android:paddingTop="20dp"
-    android:paddingBottom="18dp">
+    android:paddingBottom="16dp">
 
     <!-- Header -->
     <LinearLayout
@@ -31,8 +28,8 @@
 
         <ImageView
             android:id="@+id/island_expanded_artwork"
-            android:layout_width="68dp"
-            android:layout_height="68dp"
+            android:layout_width="60dp"
+            android:layout_height="60dp"
             android:background="@drawable/island_thumb_placeholder"
             android:scaleType="centerCrop"
             android:contentDescription="@null"/>
@@ -48,13 +45,16 @@
                 android:id="@+id/island_expanded_title"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Aurum"
+                android:text="Astra"
                 android:textColor="#FFFFFFFF"
-                android:textSize="18sp"
+                android:textSize="17sp"
                 android:textStyle="bold"
+                android:fontFamily="sans-serif-medium"
                 android:singleLine="true"
                 android:ellipsize="marquee"
                 android:marqueeRepeatLimit="marquee_forever"
+                android:requiresFadingEdge="horizontal"
+                android:fadingEdgeLength="20dp"
                 android:focusable="true"
                 android:focusableInTouchMode="true"
                 android:freezesText="true"/>
@@ -63,7 +63,7 @@
                 android:id="@+id/island_expanded_artist"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="3dp"
+                android:layout_marginTop="2dp"
                 android:text=""
                 android:textColor="#B3FFFFFF"
                 android:textSize="13.5sp"
@@ -83,13 +83,12 @@
 
     </LinearLayout>
 
-    <!-- Seekbar. Negative margins + equal padding keep the thumb fully inside
-         the view while the track lines up with the card's content edges. -->
+    <!-- Seekbar -->
     <SeekBar
         android:id="@+id/island_expanded_seekbar"
         android:layout_width="match_parent"
-        android:layout_height="30dp"
-        android:layout_marginTop="10dp"
+        android:layout_height="26dp"
+        android:layout_marginTop="6dp"
         android:layout_marginStart="-6dp"
         android:layout_marginEnd="-6dp"
         android:paddingStart="6dp"
@@ -105,7 +104,7 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="-3dp"
+        android:layout_marginTop="-4dp"
         android:orientation="horizontal">
 
         <TextView
@@ -128,12 +127,11 @@
             android:textSize="11sp"/>
     </LinearLayout>
 
-    <!-- Transport. Shuffle and route icons mirror each other so the play disc
-         sits dead-center. -->
+    <!-- Transport -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="2dp"
         android:orientation="horizontal"
         android:gravity="center_vertical"
         android:baselineAligned="false">
@@ -154,21 +152,21 @@
 
         <ImageView
             android:id="@+id/island_expanded_prev"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:padding="10dp"
+            android:layout_width="52dp"
+            android:layout_height="52dp"
+            android:padding="12dp"
             android:background="@drawable/island_ripple_circle"
             android:src="@drawable/ic_widget_prev"
             android:contentDescription="Previous"/>
 
         <View
-            android:layout_width="14dp"
+            android:layout_width="10dp"
             android:layout_height="1dp"/>
 
         <ImageView
             android:id="@+id/island_expanded_play_pause"
-            android:layout_width="62dp"
-            android:layout_height="62dp"
+            android:layout_width="60dp"
+            android:layout_height="60dp"
             android:padding="18dp"
             android:background="@drawable/island_play_bg"
             android:src="@drawable/ic_widget_play"
@@ -176,14 +174,14 @@
             android:contentDescription="Play or pause"/>
 
         <View
-            android:layout_width="14dp"
+            android:layout_width="10dp"
             android:layout_height="1dp"/>
 
         <ImageView
             android:id="@+id/island_expanded_next"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:padding="10dp"
+            android:layout_width="52dp"
+            android:layout_height="52dp"
+            android:padding="12dp"
             android:background="@drawable/island_ripple_circle"
             android:src="@drawable/ic_widget_next"
             android:contentDescription="Next"/>
@@ -203,82 +201,260 @@
 
     </LinearLayout>
 
-    <!-- UP NEXT label + wordmark -->
-    <LinearLayout
+    <!-- UP NEXT -->
+    <View
+        android:id="@+id/island_upnext_divider"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="14dp"
+        android:layout_height="1dp"
+        android:layout_marginTop="6dp"
+        android:background="#1FFFFFFF"/>
+
+    <LinearLayout
+        android:id="@+id/island_upnext_header"
+        android:layout_width="match_parent"
+        android:layout_height="42dp"
         android:orientation="horizontal"
-        android:gravity="center_vertical">
+        android:gravity="center_vertical"
+        android:clickable="true"
+        android:focusable="true"
+        android:contentDescription="Up next">
 
         <TextView
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="UP NEXT"
-            android:textColor="#80FFFFFF"
-            android:textSize="10sp"
-            android:textStyle="bold"
-            android:letterSpacing="0.14"/>
-
-        <TextView
-            android:id="@+id/island_expanded_wordmark"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="ASTRA"
-            android:textColor="#B89640"
-            android:textSize="10sp"
-            android:textStyle="bold"
-            android:letterSpacing="0.18"
-            android:singleLine="true"
+            android:text="Up next"
+            android:textColor="#FFFFFFFF"
+            android:textSize="14sp"
             android:fontFamily="sans-serif-medium"/>
+
+        <ImageView
+            android:id="@+id/island_upnext_chevron"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:src="@drawable/ic_island_chevron"
+            android:alpha="0.7"
+            android:contentDescription="@null"/>
     </LinearLayout>
 
-    <!-- Four equal squares. Width/height/margins are overwritten at runtime
-         (AurumIslandService.sizeQueueThumbs); 64dp is only the fallback. -->
     <LinearLayout
         android:id="@+id/island_expanded_queue_row"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:orientation="horizontal"
-        android:gravity="center_horizontal">
+        android:orientation="vertical">
 
-        <ImageView
-            android:id="@+id/island_queue_thumb_1"
-            android:layout_width="64dp"
-            android:layout_height="64dp"
-            android:layout_marginEnd="8dp"
-            android:background="@drawable/island_thumb_placeholder"
-            android:scaleType="centerCrop"
-            android:contentDescription="Up next 1"/>
+        <LinearLayout
+            android:id="@+id/island_upnext_row_1"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginStart="-6dp"
+            android:layout_marginEnd="-6dp"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:background="@drawable/island_row_ripple"
+            android:clickable="true"
+            android:focusable="true">
 
-        <ImageView
-            android:id="@+id/island_queue_thumb_2"
-            android:layout_width="64dp"
-            android:layout_height="64dp"
-            android:layout_marginEnd="8dp"
-            android:background="@drawable/island_thumb_placeholder"
-            android:scaleType="centerCrop"
-            android:contentDescription="Up next 2"/>
+            <ImageView
+                android:id="@+id/island_queue_thumb_1"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:background="@drawable/island_thumb_placeholder"
+                android:scaleType="centerCrop"
+                android:contentDescription="@null"/>
 
-        <ImageView
-            android:id="@+id/island_queue_thumb_3"
-            android:layout_width="64dp"
-            android:layout_height="64dp"
-            android:layout_marginEnd="8dp"
-            android:background="@drawable/island_thumb_placeholder"
-            android:scaleType="centerCrop"
-            android:contentDescription="Up next 3"/>
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="12dp"
+                android:orientation="vertical">
 
-        <ImageView
-            android:id="@+id/island_queue_thumb_4"
-            android:layout_width="64dp"
-            android:layout_height="64dp"
-            android:background="@drawable/island_thumb_placeholder"
-            android:scaleType="centerCrop"
-            android:contentDescription="Up next 4"/>
+                <TextView
+                    android:id="@+id/island_upnext_title_1"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:textColor="#FFFFFFFF"
+                    android:textSize="14sp"
+                    android:fontFamily="sans-serif-medium"
+                    android:singleLine="true"
+                    android:ellipsize="end"/>
 
+                <TextView
+                    android:id="@+id/island_upnext_artist_1"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:textColor="#A6FFFFFF"
+                    android:textSize="12.5sp"
+                    android:singleLine="true"
+                    android:ellipsize="end"/>
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/island_upnext_more"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/island_upnext_row_2"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginStart="-6dp"
+            android:layout_marginEnd="-6dp"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:background="@drawable/island_row_ripple"
+            android:clickable="true"
+            android:focusable="true">
+
+            <ImageView
+                android:id="@+id/island_queue_thumb_2"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:background="@drawable/island_thumb_placeholder"
+                android:scaleType="centerCrop"
+                android:contentDescription="@null"/>
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="12dp"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/island_upnext_title_2"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:textColor="#FFFFFFFF"
+                    android:textSize="14sp"
+                    android:fontFamily="sans-serif-medium"
+                    android:singleLine="true"
+                    android:ellipsize="end"/>
+
+                <TextView
+                    android:id="@+id/island_upnext_artist_2"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:textColor="#A6FFFFFF"
+                    android:textSize="12.5sp"
+                    android:singleLine="true"
+                    android:ellipsize="end"/>
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/island_upnext_row_3"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginStart="-6dp"
+            android:layout_marginEnd="-6dp"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:background="@drawable/island_row_ripple"
+            android:clickable="true"
+            android:focusable="true">
+
+            <ImageView
+                android:id="@+id/island_queue_thumb_3"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:background="@drawable/island_thumb_placeholder"
+                android:scaleType="centerCrop"
+                android:contentDescription="@null"/>
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="12dp"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/island_upnext_title_3"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:textColor="#FFFFFFFF"
+                    android:textSize="14sp"
+                    android:fontFamily="sans-serif-medium"
+                    android:singleLine="true"
+                    android:ellipsize="end"/>
+
+                <TextView
+                    android:id="@+id/island_upnext_artist_3"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:textColor="#A6FFFFFF"
+                    android:textSize="12.5sp"
+                    android:singleLine="true"
+                    android:ellipsize="end"/>
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/island_upnext_row_4"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginStart="-6dp"
+            android:layout_marginEnd="-6dp"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:background="@drawable/island_row_ripple"
+            android:clickable="true"
+            android:focusable="true">
+
+            <ImageView
+                android:id="@+id/island_queue_thumb_4"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:background="@drawable/island_thumb_placeholder"
+                android:scaleType="centerCrop"
+                android:contentDescription="@null"/>
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="12dp"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/island_upnext_title_4"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:textColor="#FFFFFFFF"
+                    android:textSize="14sp"
+                    android:fontFamily="sans-serif-medium"
+                    android:singleLine="true"
+                    android:ellipsize="end"/>
+
+                <TextView
+                    android:id="@+id/island_upnext_artist_4"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:textColor="#A6FFFFFF"
+                    android:textSize="12.5sp"
+                    android:singleLine="true"
+                    android:ellipsize="end"/>
+            </LinearLayout>
+        </LinearLayout>
+
+        </LinearLayout>
     </LinearLayout>
 
 </LinearLayout>
