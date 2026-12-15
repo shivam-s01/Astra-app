@@ -824,6 +824,31 @@ class RecommendationEngine {
     return _variantPattern.hasMatch(title);
   }
 
+  /// Which "version" a title is: '' for the original, or e.g. 'slowed',
+  /// 'lofi', 'sped', 'remix'. Lets variant searches keep "Song (Slowed)" and
+  /// "Song (Lofi)" as separate entries instead of collapsing them as dupes.
+  static String variantKey(String title) {
+    final tags = <String>{};
+    for (final m in _variantPattern.allMatches(title)) {
+      var w = (m.group(0) ?? '').toLowerCase().trim();
+      if (w.isEmpty) continue;
+      if (w.contains('slowed') || w.contains('reverb')) {
+        w = 'slowed';
+      } else if (RegExp(r'^lo[- ]?fi$').hasMatch(w)) {
+        w = 'lofi';
+      } else if (w == 'nightcore' || RegExp(r'^(sped|speed)').hasMatch(w)) {
+        w = 'sped';
+      }
+      tags.add(w);
+    }
+    final list = tags.toList()..sort();
+    return list.join('|');
+  }
+
+  /// Same song AND same version (original vs slowed vs lofi ...).
+  static bool isSameVersion(String a, String b) =>
+      isSameSongSmart(a, b) && variantKey(a) == variantKey(b);
+
   static final RegExp _variantPattern = RegExp(
     r'\b(remix|lofi|lo[- ]?fi|slowed|reverb|nightcore|cover|karaoke|'
     r'instrumental|bass[ -]?boost(?:ed)?|8d|sped[ -]?up|speed(?:ed)?[ -]?up|'

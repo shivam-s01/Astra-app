@@ -404,7 +404,10 @@ class _SearchScreenState extends State<SearchScreen>
       if (!mounted || _controller.text.trim() != query) return;
       ApiService.suggest(query).then((net) {
         if (!mounted || _controller.text.trim() != query) return;
-        if (_results.isNotEmpty) return;
+        if (_results.isNotEmpty) {
+          if (_liveLoading && query.length < 2) setState(() { _liveLoading = false; _showLiveLoader = false; });
+          return;
+        }
         final merged = _mergeSuggestions(query, net);
         final endShortLoad = query.length < 2 && _liveLoading;
         if (_sameStrings(merged, _suggestions) && !endShortLoad) return;
@@ -433,7 +436,10 @@ class _SearchScreenState extends State<SearchScreen>
         ApiService.quickSearch(query).then((songs) {
           if (!mounted) return;
           if (_controller.text.trim() != query) return;
-          if (_results.isNotEmpty) return;
+          if (_results.isNotEmpty) {
+            if (_liveLoading) setState(() { _liveLoading = false; _showLiveLoader = false; });
+            return;
+          }
           final playedIds = context.read<RecentlyPlayedProvider>().playedIdSet;
           final boosted = playedIds.isEmpty
               ? songs
@@ -470,10 +476,11 @@ class _SearchScreenState extends State<SearchScreen>
   }
 
   void _precomputeResultQueues() {
-    _resultQueues = _buildDedupQueues(_results);
+    _resultQueues = _buildDedupQueues(_results,
+        allowVariants: RecommendationEngine.isInherentVariant(_lastSubmittedQuery));
   }
 
-  List<List<Song>> _buildDedupQueues(List<Song> src) {
+  List<List<Song>> _buildDedupQueues(List<Song> src, {bool allowVariants = false}) {
     final cap = src.length < _maxRelatedQueueAnchors
         ? src.length
         : _maxRelatedQueueAnchors;
@@ -484,7 +491,9 @@ class _SearchScreenState extends State<SearchScreen>
     final memo = <int, bool>{};
     bool same(int cand, int kept, String candTitle, String keptTitle) {
       final key = cand * 1000 + kept;
-      return memo[key] ??= RecommendationEngine.isSameSongSmart(candTitle, keptTitle);
+      return memo[key] ??= allowVariants
+          ? RecommendationEngine.isSameVersion(candTitle, keptTitle)
+          : RecommendationEngine.isSameSongSmart(candTitle, keptTitle);
     }
 
     return List.generate(cap, (tappedIndex) {
@@ -498,7 +507,7 @@ class _SearchScreenState extends State<SearchScreen>
         if (seenIds.contains(cand.id)) continue;
         final variant = isVariant[j] ??=
             RecommendationEngine.isInherentVariant(cand.title);
-        if (variant) continue;
+        if (variant && !allowVariants) continue;
         var isDup = false;
         for (final k in keptIdx) {
           if (same(j, k, cand.title, src[k].title)) {
@@ -519,7 +528,8 @@ class _SearchScreenState extends State<SearchScreen>
   static const int _maxRelatedQueueScan = 40;
 
   void _precomputeRelatedQueues() {
-    _relatedQueues = _buildDedupQueues(_relatedResults);
+    _relatedQueues = _buildDedupQueues(_relatedResults,
+        allowVariants: RecommendationEngine.isInherentVariant(_lastSubmittedQuery));
   }
 
   void _search(String q) {
@@ -591,10 +601,13 @@ class _SearchScreenState extends State<SearchScreen>
             .map((s) => s.title)
             .take(maxLiveTitlesToCheck)
             .toList();
+        final wantsVariantQuery = RecommendationEngine.isInherentVariant(query);
         bool isDupOfLive(Song s) {
           if (liveIds.contains(s.id)) return true;
           for (final t in liveRawTitles) {
-            if (RecommendationEngine.isSameSongSmart(s.title, t)) return true;
+            if (wantsVariantQuery
+                ? RecommendationEngine.isSameVersion(s.title, t)
+                : RecommendationEngine.isSameSongSmart(s.title, t)) return true;
           }
           return false;
         }

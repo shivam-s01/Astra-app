@@ -1830,7 +1830,7 @@ class ApiService {
         if (ytFallback.length < 30) ytFallback.add(song);
         continue;
       }
-      if (_isDupOfAny(song.title, ytRawTitlesAccepted)) continue;
+      if (_isDupOfAny(song.title, ytRawTitlesAccepted, variantAware: wantsVariant)) continue;
       ytRawTitlesAccepted.add(song.title);
       if (base > topBaseScore) topBaseScore = base;
       ytScored.add(_ScoredSong(song, base + _rankPrior(rank)));
@@ -1840,7 +1840,7 @@ class ApiService {
     if (ytScored.isEmpty && ytFallback.isNotEmpty) {
       for (var i = 0; i < ytFallback.length; i++) {
         final s = ytFallback[i];
-        if (_isDupOfAny(s.title, ytRawTitlesAccepted)) continue;
+        if (_isDupOfAny(s.title, ytRawTitlesAccepted, variantAware: wantsVariant)) continue;
         ytRawTitlesAccepted.add(s.title);
         ytScored.add(_ScoredSong(s, 30.0 - i * 0.5));
       }
@@ -1898,12 +1898,12 @@ class ApiService {
         if (relatedPool.length >= relatedCap) return;
         if (directIds.contains(s.id)) return;
         if (sessionPlayedIds.contains(s.id)) return;
-        if (RecommendationEngine.isInherentVariant(s.title)) return;
+        if (!wantsVariant && RecommendationEngine.isInherentVariant(s.title)) return;
 
         if (s.source == SongSource.youtube && !RecommendationEngine.isSearchQuality(s)) return;
         final tk = _normTitle(s.title);
-        if (directTitles.contains(tk) || seenRelated.contains(tk)) return;
-        if (_isDupOfAny(s.title, seenRelatedRawTitles)) return;
+        if (!wantsVariant && (directTitles.contains(tk) || seenRelated.contains(tk))) return;
+        if (_isDupOfAny(s.title, seenRelatedRawTitles, variantAware: wantsVariant)) return;
         seenRelated.add(tk);
         seenRelatedRawTitles.add(s.title);
         relatedPool.add(s);
@@ -2127,9 +2127,13 @@ class ApiService {
     return null;
   }
 
-  static bool _isDupOfAny(String title, List<String> acceptedTitles) {
+  static bool _isDupOfAny(String title, List<String> acceptedTitles,
+      {bool variantAware = false}) {
     for (final t in acceptedTitles) {
-      if (RecommendationEngine.isSameSongSmart(title, t)) return true;
+      final same = variantAware
+          ? RecommendationEngine.isSameVersion(title, t)
+          : RecommendationEngine.isSameSongSmart(title, t);
+      if (same) return true;
     }
     return false;
   }
@@ -2227,14 +2231,14 @@ class ApiService {
         if (quickFallback.length < 20) quickFallback.add(ys);
         continue;
       }
-      if (_isDupOfAny(ys.title, ytRawTitlesAcceptedQuick)) continue;
+      if (_isDupOfAny(ys.title, ytRawTitlesAcceptedQuick, variantAware: wantsVariant)) continue;
       ytRawTitlesAcceptedQuick.add(ys.title);
       ytScoredQuick.add(_ScoredSong(ys, base + _rankPrior(rank)));
     }
     if (ytScoredQuick.isEmpty && quickFallback.isNotEmpty) {
       for (var i = 0; i < quickFallback.length; i++) {
         final s = quickFallback[i];
-        if (_isDupOfAny(s.title, ytRawTitlesAcceptedQuick)) continue;
+        if (_isDupOfAny(s.title, ytRawTitlesAcceptedQuick, variantAware: wantsVariant)) continue;
         ytRawTitlesAcceptedQuick.add(s.title);
         ytScoredQuick.add(_ScoredSong(s, 30.0 - i * 0.5));
       }
@@ -2482,7 +2486,33 @@ class ApiService {
     return _searchYt(query, limit: limit);
   }
 
+  // YT Music's "Videos" tab. Slowed / reverb / lofi / sped-up uploads live
+  // here, not in the "Songs" (catalogue) tab that _searchYtMusicDirect uses.
+  static const String _ytmVideosFilterParam = 'EgWKAQIQAWoKEAMQBBAJEAoQBQ%3D%3D';
+
   static Future<List<Song>> _searchYt(String query, {int limit = 30, bool Function()? isStale}) async {
+    if (!_wantsVariantQuery(query)) {
+      return _searchYtSongs(query, limit: limit, isStale: isStale);
+    }
+    final songsF = _searchYtSongs(query, limit: limit, isStale: isStale)
+        .catchError((_) => <Song>[]);
+    final videosF = _searchYtMusicDirectRaw(query, limit, filterParam: _ytmVideosFilterParam)
+        .timeout(const Duration(seconds: 8), onTimeout: () => <Song>[])
+        .catchError((_) => <Song>[]);
+    final lists = await Future.wait([songsF, videosF]);
+    final a = lists[0];
+    final b = lists[1];
+    final seen = <String>{};
+    final out = <Song>[];
+    final n = a.length > b.length ? a.length : b.length;
+    for (var i = 0; i < n && out.length < limit; i++) {
+      if (i < b.length && seen.add(b[i].id)) out.add(b[i]);
+      if (i < a.length && out.length < limit && seen.add(a[i].id)) out.add(a[i]);
+    }
+    return out;
+  }
+
+  static Future<List<Song>> _searchYtSongs(String query, {int limit = 30, bool Function()? isStale}) async {
     if (AudioPrefs.dataSaverActiveNotifier.value) {
       try {
         final w = await _searchYtMusic(query, limit)
@@ -8675,8 +8705,8 @@ class ApiService {
   static final RegExp _bracketTagPattern = RegExp(
     r'[\(\[\{]\s*(official\s*(video|audio|music\s*video)?|lyrics?(\s*video)?|'
     r'hd|4k|8k|full\s*(video|song|audio|hd)?|new|latest|original|explicit|'
-    r'visualizer|audio\s*only|with\s*lyrics|slowed\s*(down|\+?\s*reverb)?|'
-    r'reverb|bass\s*boosted|extended|clean|dirty|radio\s*edit|'
+    r'visualizer|audio\s*only|with\s*lyrics|'
+    r'clean|dirty|radio\s*edit|'
     r'\d{3,4}p|prod\.?\s*by\s*.*?|from\s*.*?)\s*[\)\]\}]',
     caseSensitive: false,
   );
